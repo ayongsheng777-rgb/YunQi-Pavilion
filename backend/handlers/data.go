@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -993,16 +994,22 @@ func SaveMemo(c *gin.Context) {
 	if nextSelected == "" && len(nextItems) > 0 {
 		nextSelected = nextItems[0].ID
 	}
-	// 历史：客户端传了就用客户端的（上限 100 条，最新在前）；旧客户端没传时，
-	// 把被覆盖的旧内容追加一条，免得清单改版前的内容丢了还无处找。
+	// The server owns snapshots. Preserve the client's history deletions, then
+	// record the previous version of each existing item whose content changed.
 	nextHistory := payload.History
-	if nextHistory == nil && current.Content != "" && current.Content != payload.Content {
-		nextHistory = append([]MemoHistoryItem{{
-			ID: fmt.Sprintf("hist-%d", current.ServerTS), Content: current.Content,
-			Mode: current.Mode, UpdatedAt: current.ServerTS,
-		}}, current.History...)
-	} else if nextHistory == nil {
+	if nextHistory == nil {
 		nextHistory = current.History
+	}
+	for _, old := range current.Items {
+		for _, item := range nextItems {
+			if old.ID == item.ID && old.Content != "" && (old.Content != item.Content || old.Mode != item.Mode) {
+				nextHistory = append([]MemoHistoryItem{{
+					ID: fmt.Sprintf("hist-%d-%s", nextTS, old.ID), Content: old.Content,
+					Mode: old.Mode, UpdatedAt: current.ServerTS,
+				}}, nextHistory...)
+				break
+			}
+		}
 	}
 	if len(nextHistory) > 100 {
 		nextHistory = nextHistory[:100]
@@ -1084,6 +1091,57 @@ func computeWidgetDiff(oldData, newData map[string]interface{}) (changed []strin
 		len(newWidgets) != len(oldWidgets)
 
 	return changed, deleted, structureChanged
+}
+
+// countBookmarkItems 统计书签总数（防空守卫与审计用）：groups 里的书签 + 收藏小组件里的书签
+func countBookmarkItems(data map[string]interface{}) int {
+	n := 0
+	if groups, ok := data["groups"].([]interface{}); ok {
+		for _, g := range groups {
+			if gm, ok := g.(map[string]interface{}); ok {
+				if items, ok := gm["items"].([]interface{}); ok {
+					n += len(items)
+				}
+			}
+		}
+	}
+	if widgets, ok := data["widgets"].([]interface{}); ok {
+		for _, w := range widgets {
+			wm, ok := w.(map[string]interface{})
+			if !ok || wm["type"] != "bookmarks" {
+				continue
+			}
+			if list, ok := wm["data"].([]interface{}); ok {
+				for _, g := range list {
+					if gm, ok := g.(map[string]interface{}); ok {
+						if children, ok := gm["children"].([]interface{}); ok {
+							n += len(children)
+						}
+					}
+				}
+			}
+		}
+	}
+	return n
+}
+
+func countListField(data map[string]interface{}, key string) int {
+	if v, ok := data[key].([]interface{}); ok {
+		return len(v)
+	}
+	return 0
+}
+
+// pruneAutoBackups 只保留最近 keep 份 data.json.bak-auto-* 自动备份
+func pruneAutoBackups(userFile string, keep int) {
+	matches, err := filepath.Glob(userFile + ".bak-auto-*")
+	if err != nil || len(matches) <= keep {
+		return
+	}
+	sort.Strings(matches)
+	for _, f := range matches[:len(matches)-keep] {
+		_ = os.Remove(f)
+	}
 }
 
 func SaveData(c *gin.Context) {
@@ -1179,6 +1237,30 @@ func SaveData(c *gin.Context) {
 	normalizeBookmarkGroups(payload, existingData)
 	normalizeEmbeddedAssetRefs(payload)
 
+	// 防空守卫：整包保存不允许把书签从有存成近空（2026-12-02 数据丢失事故后加）。
+	// 确需整包替换（如导入小数据集）时，payload 带 "force": true 可绕过。
+	forceSave, _ := payload["force"].(bool)
+	delete(payload, "force")
+	if !forceSave {
+		oldItems := countBookmarkItems(existingData)
+		newItems := countBookmarkItems(payload)
+		if oldItems > 0 && (newItems == 0 || (oldItems >= 20 && newItems*5 < oldItems)) {
+			log.Printf("SaveData 防空拦截 user=%s ip=%s oldItems=%d newItems=%d", username, c.ClientIP(), oldItems, newItems)
+			c.JSON(http.StatusConflict, gin.H{"error": "Empty save blocked", "oldItems": oldItems, "newItems": newItems})
+			return
+		}
+	}
+
+	// 结构变化（分组或小组件集合变了）时，覆盖前先把旧文件存一份自动备份，留最近 10 份。
+	if _, _, structureChanged := computeWidgetDiff(existingData, payload); structureChanged {
+		if raw, err := os.ReadFile(userFile); err == nil && len(raw) > 0 {
+			bakName := userFile + ".bak-auto-" + time.Now().Format("20060102-150405")
+			if err := os.WriteFile(bakName, raw, 0644); err == nil {
+				pruneAutoBackups(userFile, 10)
+			}
+		}
+	}
+
 	if err := utils.WriteJSON(userFile, payload); err != nil {
 		log.Printf("SaveData 写入文件失败 user=%s file=%s err=%v elapsed=%dms", username, userFile, err, time.Since(start).Milliseconds())
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save data"})
@@ -1195,7 +1277,7 @@ func SaveData(c *gin.Context) {
 	if elapsed > 5000 {
 		log.Printf("SaveData 慢请求告警 user=%s elapsed=%dms version=%d", username, elapsed, newVersion)
 	} else {
-		log.Printf("SaveData 成功 user=%s elapsed=%dms version=%d", username, elapsed, newVersion)
+		log.Printf("SaveData 成功 user=%s ip=%s elapsed=%dms version=%d groups=%d items=%d widgets=%d", username, c.ClientIP(), elapsed, newVersion, countListField(payload, "groups"), countBookmarkItems(payload), countListField(payload, "widgets"))
 	}
 
 	if socketServer != nil {
