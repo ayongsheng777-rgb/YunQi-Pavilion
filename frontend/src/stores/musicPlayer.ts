@@ -62,7 +62,14 @@ const notice = ref("");
 const current = computed<MusicInfo | null>(() =>
   currentIndex.value >= 0 ? queue.value[currentIndex.value] : null
 );
-const volume = ref(Number(localStorage.getItem("yunqi-music-volume") ?? 0.8) || 0.8);
+const volume = ref(
+  Number(
+    localStorage.getItem("yunqi-music-volume") ??
+      localStorage.getItem("flat-nas-music-volume") ??
+      0.8
+  ) || 0.8
+);
+const autoPlayEnabled = ref(false);
 
 const lyricIndex = computed(() => {
   let idx = -1;
@@ -112,16 +119,30 @@ const ensureAudio = (): HTMLAudioElement => {
     if (queue.value.length > 1) void step(1);
   });
   audioEl.addEventListener("error", () => {
-    if (audioEl?.src) {
-      playError.value = "播放出错，这首歌的地址可能失效了";
-      isPlaying.value = false;
+    if (!audioEl?.src || !current.value) return;
+    // 地址失效时自动补救：在线歌先重新取址一次，还不行就跳下一首，避免卡死报错
+    const cur = current.value;
+    if (cur.source !== "local" && playRetryCount < 1) {
+      playRetryCount += 1;
+      void playTrack(cur, undefined, true);
+      return;
     }
+    if (queue.value.length > 1 && playRetryCount < queue.value.length) {
+      playRetryCount += 1;
+      void step(1, true);
+      return;
+    }
+    playError.value = "播放出错，这首歌的地址可能失效了";
+    isPlaying.value = false;
   });
   return audioEl;
 };
 
+let playRetryCount = 0;
+
 // ---------- 播放控制 ----------
-const playTrack = async (info: MusicInfo, list?: MusicInfo[]) => {
+const playTrack = async (info: MusicInfo, list?: MusicInfo[], isRetry = false) => {
+  if (!isRetry) playRetryCount = 0;
   const a = ensureAudio();
   if (list) {
     queue.value = list;
@@ -176,10 +197,25 @@ const playTrack = async (info: MusicInfo, list?: MusicInfo[]) => {
 
   resolving.value = true;
   try {
-    const url = await fetchMusicUrl(info.source, info, quality.value);
-    a.src = url;
-    await a.play();
+    // 取址失败自动降档重试（引擎侧也会降档，这里再兜一层播放失败）
+    const ladder = ["flac24bit", "flac", "320k", "128k"];
+    const startIdx = Math.max(0, ladder.indexOf(quality.value));
+    let lastErr: unknown = null;
+    let played = false;
+    for (const q of ladder.slice(startIdx)) {
+      try {
+        const url = await fetchMusicUrl(info.source, info, q);
+        a.src = url;
+        await a.play();
+        played = true;
+        break;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    if (!played) throw lastErr ?? new Error("拿不到播放地址");
     isPlaying.value = true;
+    playRetryCount = 0;
     lyricLines.value = [];
     fetchLyric(info.source, info).then((r) => {
       if (r && r.lyric && current.value?.songmid === info.songmid) {
@@ -193,6 +229,13 @@ const playTrack = async (info: MusicInfo, list?: MusicInfo[]) => {
       });
     }
   } catch (e) {
+    // 降档也失败：队列里还有歌就自动跳下一首，不卡在报错上
+    if (queue.value.length > 1 && playRetryCount < queue.value.length) {
+      playRetryCount += 1;
+      resolving.value = false;
+      void step(1, true);
+      return;
+    }
     playError.value = "播放失败：" + (e as Error).message;
     isPlaying.value = false;
   } finally {
@@ -222,11 +265,11 @@ const togglePlay = async () => {
   }
 };
 
-const step = async (dir: 1 | -1) => {
+const step = async (dir: 1 | -1, auto = false) => {
   if (!queue.value.length) return;
   const idx =
     (currentIndex.value + dir + queue.value.length) % queue.value.length;
-  await playTrack(queue.value[idx]);
+  await playTrack(queue.value[idx], undefined, auto);
 };
 
 const seekRatio = (ratio: number) => {
@@ -236,9 +279,12 @@ const seekRatio = (ratio: number) => {
 };
 
 const setVolume = (v: number) => {
-  volume.value = v;
-  localStorage.setItem("yunqi-music-volume", String(v));
-  if (audioEl) audioEl.volume = v;
+  const vol = Math.min(1, Math.max(0, v));
+  volume.value = vol;
+  localStorage.setItem("yunqi-music-volume", String(vol));
+  // 设置页里旧播放器的音量滑杆用的是另一个 key，同步写过去保持一致
+  localStorage.setItem("flat-nas-music-volume", String(vol));
+  if (audioEl) audioEl.volume = vol;
 };
 
 const cycleMode = () => {
@@ -299,6 +345,38 @@ const downloadTrack = async (info: MusicInfo) => {
 
 // ---------- 初始化 ----------
 let inited = false;
+
+// 打开网页自动播放：放 NAS 上已下载的歌（本地歌单第一首起）。
+// 浏览器不允许无交互自动出声时，先把歌载好，等用户首次点击/按键后自动开始。
+const tryAutoPlay = async () => {
+  if (!autoPlayEnabled.value || isPlaying.value || current.value) return;
+  await refreshPlaylist();
+  if (!playlist.value.length) return;
+  const q = playlistAsQueue(playlist.value);
+  queue.value = q;
+  currentIndex.value = 0;
+  const a = ensureAudio();
+  a.src = localStreamUrl(String(q[0].songmid));
+  try {
+    await a.play();
+    isPlaying.value = true;
+  } catch {
+    const startOnInteract = () => {
+      window.removeEventListener("pointerdown", startOnInteract);
+      window.removeEventListener("keydown", startOnInteract);
+      if (!isPlaying.value && current.value) {
+        void a.play().then(() => {
+          isPlaying.value = true;
+        }).catch(() => {
+          /* 还是被拦就等用户手动点播放 */
+        });
+      }
+    };
+    window.addEventListener("pointerdown", startOnInteract);
+    window.addEventListener("keydown", startOnInteract);
+  }
+};
+
 const initPlayer = async () => {
   ensureAudio();
   if (inited) return;
@@ -313,6 +391,7 @@ const initPlayer = async () => {
     ) {
       mode.value = cfg.defaultMode;
     }
+    autoPlayEnabled.value = !!cfg.autoPlay;
   } catch {
     /* 用默认值 */
   }
@@ -324,6 +403,7 @@ const initPlayer = async () => {
     engineOk.value = false;
   }
   void refreshTasks();
+  void tryAutoPlay();
 };
 
 const openPanel = (tab?: PanelTab) => {
@@ -352,6 +432,7 @@ export function useMusicPlayer() {
     panelOpen,
     panelTab,
     engineOk,
+    autoPlayEnabled,
     loadedSourceCount,
     downloadTasks,
     playlist,

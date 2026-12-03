@@ -134,7 +134,7 @@ const onPlay = (info: MusicInfo) => {
     <div
       class="w-full sm:w-[640px] max-h-[85vh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-gray-900 text-white overflow-hidden"
     >
-      <div class="flex items-center gap-2 px-4 py-3 border-b border-white/10">
+      <div class="flex items-center gap-2 px-4 py-3 border-b border-white/10 flex-wrap">
         <span class="font-bold">🎵 点歌台</span>
         <span v-if="engineOk === false" class="text-[11px] text-red-300"
           >引擎未连接（到设置里检查音乐配置）</span
@@ -156,6 +156,18 @@ const onPlay = (info: MusicInfo) => {
         >
           <option v-for="q in QUALITIES" :key="q.id" :value="q.id">{{ q.name }}</option>
         </select>
+        <div class="flex items-center gap-1" title="播放器音量">
+          <span class="text-[11px] text-white/60">🔊</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            :value="Math.round(player.volume.value * 100)"
+            @input="player.setVolume(Number(($event.target as HTMLInputElement).value) / 100)"
+            class="w-14 sm:w-20 h-1 accent-white cursor-pointer"
+          />
+          <span class="text-[11px] text-white/60 w-8">{{ Math.round(player.volume.value * 100) }}%</span>
+        </div>
         <button
           @click="panelOpen = false"
           class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 shrink-0"

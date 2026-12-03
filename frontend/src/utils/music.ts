@@ -40,6 +40,7 @@ export interface MusicConfig {
   defaultQuality: string;
   defaultMode: string;
   lyricDownload: boolean;
+  autoPlay: boolean;
 }
 
 export interface PlaylistItem {

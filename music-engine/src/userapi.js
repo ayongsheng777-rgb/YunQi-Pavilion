@@ -260,6 +260,15 @@ const validatePlayUrl = (url) =>
     stream.on('error', () => finish(false))
   })
 
+// 单个音源脚本取址的总时限：脚本内部请求本身最长 60s，再加验真，
+// 不设上限会让慢脚本把后端请求拖到超时（后端先断、任务直接失败）。
+const SCRIPT_URL_TIMEOUT = 25000
+const withTimeout = (promise, ms, msg) =>
+  Promise.race([
+    promise,
+    new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms)),
+  ])
+
 // ---- 音源脚本管理：存 data/sources 目录 ----
 export class SourceManager {
   constructor(dir) {
@@ -306,20 +315,29 @@ export class SourceManager {
 
   current() { return this.instances[0] || null }
 
-  // 多音源自动切换：按顺序尝试所有已加载脚本，地址还要验真，能打开才算数
+  // 多音源自动切换：按顺序尝试所有已加载脚本，地址还要验真，能打开才算数。
+  // 每个脚本取址有总时限，超时就换下一个，避免慢脚本把整个请求拖死；
+  // 请求音质全部失败后自动逐级降档（只降不升）再试。
   async getMusicUrl(source, musicInfo, quality) {
     if (!this.instances.length) throw new Error('还没有导入音源脚本，无法获取播放地址')
+    const ladder = ['flac24bit', 'flac', '320k', '128k']
+    const start = Math.max(0, ladder.indexOf(quality))
+    const tries = ladder.slice(start)
+    if (!tries.length) tries.push(quality)
     let lastErr = null
-    for (const inst of this.instances) {
-      const s = inst.sources[source]
-      if (!s || !s.actions.includes('musicUrl')) continue
-      try {
-        const r = await inst.getMusicUrl(source, musicInfo, quality)
-        const url = typeof r === 'string' ? r : r?.url
-        if (url && (await validatePlayUrl(url))) return r
-        lastErr = new Error(`音源「${inst.meta?.name || '未知'}」给的播放地址打不开`)
-      } catch (e) {
-        lastErr = e
+    for (const q of tries) {
+      for (const inst of this.instances) {
+        const s = inst.sources[source]
+        if (!s || !s.actions.includes('musicUrl')) continue
+        if (s.qualitys && s.qualitys.length && !s.qualitys.includes(q)) continue
+        try {
+          const r = await withTimeout(inst.getMusicUrl(source, musicInfo, q), SCRIPT_URL_TIMEOUT, `音源「${inst.meta?.name || '未知'}」取址超时`)
+          const url = typeof r === 'string' ? r : r?.url
+          if (url && (await validatePlayUrl(url))) return { url, type: q }
+          lastErr = new Error(`音源「${inst.meta?.name || '未知'}」给的播放地址打不开`)
+        } catch (e) {
+          lastErr = e
+        }
       }
     }
     throw lastErr || new Error(`没有音源脚本支持 ${source} 的播放地址`)

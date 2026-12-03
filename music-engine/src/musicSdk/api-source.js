@@ -6,7 +6,10 @@ const apis = (source) => {
   if (sourceManager.current()) {
     return {
       getMusicUrl(musicInfo, type) {
-        const promise = sourceManager.getMusicUrl(source, musicInfo, type).then((url) => ({ type, url }))
+        // SourceManager 现在返回 { url, type }（type 为实际取到的音质，可能已降档）
+        const promise = sourceManager.getMusicUrl(source, musicInfo, type).then((r) =>
+          typeof r === 'string' ? { type, url: r } : { type: r.type || type, url: r.url }
+        )
         return { canceleFn() {}, promise }
       },
       getLyric(musicInfo) {

@@ -41,6 +41,7 @@ type MusicConfig struct {
 	DefaultQuality string `json:"defaultQuality"` // 默认音质 128k/320k/flac/flac24bit
 	DefaultMode    string `json:"defaultMode"`    // 默认模式 play/download/playDownload
 	LyricDownload  bool   `json:"lyricDownload"`  // 下载歌曲时是否同时下载歌词（.lrc）
+	AutoPlay       bool   `json:"autoPlay"`       // 打开网页时自动播放 NAS 上已下载的音乐
 }
 
 func musicConfigFile() string {
@@ -94,6 +95,7 @@ func loadMusicConfig() MusicConfig {
 			cfg.DefaultMode = saved.DefaultMode
 		}
 		cfg.LyricDownload = saved.LyricDownload
+		cfg.AutoPlay = saved.AutoPlay
 	}
 	return cfg
 }
@@ -190,8 +192,15 @@ func MusicSaveConfig(c *gin.Context) {
 
 var engineClient = &http.Client{Timeout: 60 * time.Second}
 
+// 取播放地址要等引擎逐个试音源脚本，慢平台可能要几分钟，用单独的长超时
+var engineSlowClient = &http.Client{Timeout: 240 * time.Second}
+
 // engineRequest 构造向引擎的请求，path 形如 /api/search
 func engineRequest(cfg MusicConfig, method, path string, query url.Values, body io.Reader, contentType string) (*http.Response, error) {
+	return engineRequestWith(cfg, engineClient, method, path, query, body, contentType)
+}
+
+func engineRequestWith(cfg MusicConfig, client *http.Client, method, path string, query url.Values, body io.Reader, contentType string) (*http.Response, error) {
 	u := strings.TrimRight(cfg.EngineURL, "/") + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
@@ -203,7 +212,7 @@ func engineRequest(cfg MusicConfig, method, path string, query url.Values, body 
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	return engineClient.Do(req)
+	return client.Do(req)
 }
 
 // musicProxy 把某个引擎接口原样代理给前端
@@ -314,19 +323,17 @@ func MusicDownload(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "taskId": task.ID})
 }
 
-func runDownload(cfg MusicConfig, task *DownloadTask, source string, musicInfo map[string]interface{}) {
-	fail := func(msg string) {
-		downloadMu.Lock()
-		task.Status = "failed"
-		task.Error = msg
-		downloadMu.Unlock()
-	}
-	// 1. 问引擎要播放地址
-	payload, _ := json.Marshal(map[string]interface{}{"source": source, "musicInfo": musicInfo, "quality": task.Quality})
-	resp, err := engineRequest(cfg, "POST", "/api/music-url", nil, bytes.NewReader(payload), "application/json")
+// 下载用的浏览器 UA：引擎验真用浏览器 UA，有些 CDN 对 Go 默认 UA 直接 403，
+// 两边用同一个 UA 避免"验真通过、下载被拒"。
+const downloadUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+
+// fetchMusicURL 问引擎要播放地址（长超时：引擎要逐个试音源脚本，还会降档）。
+// 返回地址和实际取到的音质。
+func fetchMusicURL(cfg MusicConfig, source string, musicInfo map[string]interface{}, quality string) (string, string, error) {
+	payload, _ := json.Marshal(map[string]interface{}{"source": source, "musicInfo": musicInfo, "quality": quality})
+	resp, err := engineRequestWith(cfg, engineSlowClient, "POST", "/api/music-url", nil, bytes.NewReader(payload), "application/json")
 	if err != nil {
-		fail("音乐引擎连不上")
-		return
+		return "", "", fmt.Errorf("音乐引擎连不上")
 	}
 	data, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -334,7 +341,8 @@ func runDownload(cfg MusicConfig, task *DownloadTask, source string, musicInfo m
 		Code int    `json:"code"`
 		Msg  string `json:"msg"`
 		Data struct {
-			URL string `json:"url"`
+			URL     string `json:"url"`
+			Quality string `json:"quality"`
 		} `json:"data"`
 	}
 	if json.Unmarshal(data, &engineResp) != nil || engineResp.Code != 0 || engineResp.Data.URL == "" {
@@ -342,22 +350,17 @@ func runDownload(cfg MusicConfig, task *DownloadTask, source string, musicInfo m
 		if msg == "" {
 			msg = "拿不到播放地址"
 		}
-		fail(msg)
-		return
+		return "", "", fmt.Errorf("%s", msg)
 	}
-	// 2. 下载到 NAS 目录（规则见 resolveDownloadDir）
-	downloadDir := resolveDownloadDir(cfg)
-	if err := os.MkdirAll(downloadDir, 0755); err != nil {
-		fail("下载目录打不开：" + downloadDir)
-		return
+	actual := engineResp.Data.Quality
+	if actual == "" {
+		actual = quality
 	}
-	fileName := cleanFileName(task.Name+" - "+task.Singer) + qualityExt(task.Quality)
-	filePath := filepath.Join(downloadDir, fileName)
-	downloadMu.Lock()
-	task.File = fileName
-	downloadMu.Unlock()
+	return engineResp.Data.URL, actual, nil
+}
 
-	// 下载走配置的代理（音源地址多半要走代理才通；和引擎验真用的是同一条路）
+// downloadFile 把地址下载到 filePath，更新 task 进度；失败删残文件并返回错误。
+func downloadFile(cfg MusicConfig, task *DownloadTask, fileURL, filePath string) error {
 	dlClient := &http.Client{}
 	if cfg.ProxyEnabled && cfg.ProxyHost != "" {
 		proxyURL, perr := url.Parse(musicProxyURL(cfg))
@@ -365,21 +368,26 @@ func runDownload(cfg MusicConfig, task *DownloadTask, source string, musicInfo m
 			dlClient.Transport = &http.Transport{Proxy: http.ProxyURL(proxyURL)}
 		}
 	}
-	dlResp, err := dlClient.Get(engineResp.Data.URL)
+	req, err := http.NewRequest("GET", fileURL, nil)
 	if err != nil {
-		fail("下载失败")
-		return
+		return fmt.Errorf("下载地址不对")
+	}
+	req.Header.Set("User-Agent", downloadUA)
+	dlResp, err := dlClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("下载失败")
 	}
 	defer dlResp.Body.Close()
 	if dlResp.StatusCode != 200 {
-		fail(fmt.Sprintf("下载失败（%d）", dlResp.StatusCode))
-		return
+		return fmt.Errorf("下载失败（%d）", dlResp.StatusCode)
 	}
+	downloadMu.Lock()
 	task.Total = dlResp.ContentLength
+	task.Progress = 0
+	downloadMu.Unlock()
 	f, err := os.Create(filePath)
 	if err != nil {
-		fail("写文件失败")
-		return
+		return fmt.Errorf("写文件失败")
 	}
 	defer f.Close()
 	buf := make([]byte, 64*1024)
@@ -387,8 +395,8 @@ func runDownload(cfg MusicConfig, task *DownloadTask, source string, musicInfo m
 		n, rerr := dlResp.Body.Read(buf)
 		if n > 0 {
 			if _, werr := f.Write(buf[:n]); werr != nil {
-				fail("写文件失败")
-				return
+				os.Remove(filePath)
+				return fmt.Errorf("写文件失败")
 			}
 			downloadMu.Lock()
 			task.Progress += int64(n)
@@ -398,24 +406,137 @@ func runDownload(cfg MusicConfig, task *DownloadTask, source string, musicInfo m
 			break
 		}
 		if rerr != nil {
-			fail("下载中断")
-			return
+			os.Remove(filePath)
+			return fmt.Errorf("下载中断")
 		}
 	}
+	return nil
+}
+
+// normSongKey 归一化歌名/歌手用于跨平台同名匹配
+func normSongKey(s string) string {
+	r := strings.NewReplacer(" ", "", "　", "", "-", "", "_", "", "·", "", "・", "", "'", "", "\"", "", "(", "", ")", "", "（", "", "）", "", "[", "", "]", "", "《", "", "》", "")
+	return strings.ToLower(r.Replace(strings.TrimSpace(s)))
+}
+
+// findSameSongOnOtherSource 在其他平台搜同名同歌手的歌，找到返回其平台和歌曲信息。
+func findSameSongOnOtherSource(cfg MusicConfig, name, singer, exclude string) (string, map[string]interface{}, bool) {
+	wantName := normSongKey(name)
+	wantSinger := normSongKey(singer)
+	for _, src := range []string{"kw", "kg", "tx", "wy", "mg"} {
+		if src == exclude {
+			continue
+		}
+		q := url.Values{}
+		q.Set("source", src)
+		q.Set("q", strings.TrimSpace(name+" "+singer))
+		q.Set("limit", "10")
+		resp, err := engineRequest(cfg, "GET", "/api/search", q, nil, "")
+		if err != nil {
+			continue
+		}
+		data, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		var sr struct {
+			Code int `json:"code"`
+			Data struct {
+				List []map[string]interface{} `json:"list"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(data, &sr) != nil || sr.Code != 0 {
+			continue
+		}
+		for _, it := range sr.Data.List {
+			n, _ := it["name"].(string)
+			s, _ := it["singer"].(string)
+			nn, ns := normSongKey(n), normSongKey(s)
+			nameOK := nn == wantName || strings.Contains(nn, wantName) || strings.Contains(wantName, nn)
+			singerOK := wantSinger == "" || ns == wantSinger || strings.Contains(ns, wantSinger) || strings.Contains(wantSinger, ns)
+			if nameOK && singerOK {
+				return src, it, true
+			}
+		}
+	}
+	return "", nil, false
+}
+
+func runDownload(cfg MusicConfig, task *DownloadTask, source string, musicInfo map[string]interface{}) {
+	fail := func(msg string) {
+		downloadMu.Lock()
+		task.Status = "failed"
+		task.Error = msg
+		downloadMu.Unlock()
+	}
+	downloadDir := resolveDownloadDir(cfg)
+	if err := os.MkdirAll(downloadDir, 0755); err != nil {
+		fail("下载目录打不开：" + downloadDir)
+		return
+	}
+
+	// 尝试顺序：原平台（失败重新取址再试一次）→ 换其他平台同名歌（最多换 2 个平台）。
+	// 引擎取址本身已带脚本切换和音质降档，这里再兜一层下载失败与平台级失败。
+	type attempt struct {
+		source string
+		info   map[string]interface{}
+	}
+	attempts := []attempt{{source, musicInfo}, {source, musicInfo}}
+	triedOther := map[string]bool{source: true}
+	var lastErr error
+	var usedSource, usedQuality, filePath, fileName string
+	var usedInfo map[string]interface{}
+	for i := 0; i < len(attempts); i++ {
+		at := attempts[i]
+		fileURL, actualQuality, err := fetchMusicURL(cfg, at.source, at.info, task.Quality)
+		if err == nil {
+			fileName = cleanFileName(task.Name+" - "+task.Singer) + qualityExt(actualQuality)
+			filePath = filepath.Join(downloadDir, fileName)
+			downloadMu.Lock()
+			task.File = fileName
+			downloadMu.Unlock()
+			err = downloadFile(cfg, task, fileURL, filePath)
+		}
+		if err == nil {
+			usedSource, usedQuality, usedInfo = at.source, actualQuality, at.info
+			break
+		}
+		lastErr = err
+		// 原平台两次都失败后，找同名歌的其他平台版本排进尝试队列
+		if i == 1 {
+			for len(attempts) < 4 {
+				ns, ninfo, ok := findSameSongOnOtherSource(cfg, task.Name, task.Singer, source)
+				if !ok || triedOther[ns] {
+					break
+				}
+				triedOther[ns] = true
+				attempts = append(attempts, attempt{ns, ninfo})
+			}
+		}
+	}
+	if usedSource == "" {
+		msg := "下载失败"
+		if lastErr != nil {
+			msg = lastErr.Error()
+		}
+		fail(msg)
+		return
+	}
+
 	downloadMu.Lock()
 	task.Status = "done"
 	task.Progress = task.Total
+	task.Source = usedSource
+	task.Quality = usedQuality
 	downloadMu.Unlock()
 
-	// 歌单记录 + 按设置同步下载歌词
+	// 歌单记录 + 按设置同步下载歌词（用实际下载成功的平台信息）
 	hasLyric := false
 	if cfg.LyricDownload {
-		hasLyric = fetchAndSaveLyric(cfg, source, musicInfo, filePath)
+		hasLyric = fetchAndSaveLyric(cfg, usedSource, usedInfo, filePath)
 	}
 	if st, err := os.Stat(filePath); err == nil {
 		recordDownloaded(DownloadedSong{
 			Name: task.Name, Singer: task.Singer, File: fileName, Path: filePath,
-			Size: st.Size(), HasLyric: hasLyric, Source: source, Quality: task.Quality,
+			Size: st.Size(), HasLyric: hasLyric, Source: usedSource, Quality: usedQuality,
 			DownloadedAt: time.Now(),
 		})
 	}

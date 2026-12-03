@@ -51,7 +51,7 @@ onMounted(() => {
 
 <template>
   <div
-    class="h-10 w-10 xl:w-[230px] px-0 rounded-full bg-transparent flex items-center gap-2 transition-all group select-none relative left-0 xl:-left-[5px]"
+    class="h-10 w-10 xl:w-[300px] px-0 rounded-full bg-transparent flex items-center gap-2 transition-all group select-none relative left-0 xl:-left-[5px]"
   >
     <button
       @click="player.togglePlay"
@@ -105,11 +105,32 @@ onMounted(() => {
         "
         >{{ current ? current.name : "云栖阁音乐" }}</span
       >
-      <div class="flex items-center w-full pr-0">
-        <span class="text-[12px] opacity-70 origin-left truncate w-auto mr-auto">{{
+      <div class="flex items-center w-full pr-0 gap-1">
+        <span class="text-[12px] opacity-70 truncate flex-1 min-w-0">{{
           statusText()
         }}</span>
         <div class="flex items-center gap-0.5 flex-shrink-0 origin-right">
+          <div class="flex items-center gap-1 mr-0.5" title="播放器音量">
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 24 24"
+              fill="currentColor"
+              class="w-3.5 h-3.5 text-white/80 shrink-0"
+            >
+              <path
+                d="M13.5 4.06c0-.612-.673-.984-1.19-.66l-4.69 2.94H4.5A1.5 1.5 0 003 7.84v8.32a1.5 1.5 0 001.5 1.5h3.12l4.69 2.94c.517.324 1.19-.048 1.19-.66V4.06zM16.5 8.25a.75.75 0 00-.75.75v6a.75.75 0 001.5 0V9a.75.75 0 00-.75-.75zM19.5 5.25a.75.75 0 00-.75.75v12a.75.75 0 001.5 0V6a.75.75 0 00-.75-.75z"
+              />
+            </svg>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              :value="Math.round(player.volume.value * 100)"
+              @input="player.setVolume(Number(($event.target as HTMLInputElement).value) / 100)"
+              class="w-10 h-1 accent-white cursor-pointer"
+              title="播放器音量"
+            />
+          </div>
           <button
             @click="player.step(-1)"
             class="w-6 h-6 rounded-full flex items-center justify-center text-white/80 hover:text-white hover:bg-white/20 transition-all disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-not-allowed"

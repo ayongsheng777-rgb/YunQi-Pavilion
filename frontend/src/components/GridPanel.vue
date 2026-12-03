@@ -3236,11 +3236,12 @@ onUnmounted(() => {
 
           <div
             v-if="checkVisible(store.widgets.find((w) => w.id === 'w5'))"
-            class="w-full xl:absolute xl:left-1/2 xl:-translate-x-1/2 z-50 transition-all duration-300"
-            :class="isWideLayout ? 'xl:w-[32rem]' : 'xl:w-64'"
+            class="w-full xl:flex-1 xl:min-w-0 xl:mx-4 z-50 transition-all duration-300"
+            :style="{ order: 1 }"
           >
             <form
               class="mx-auto shadow-lg hover:shadow-xl transition-shadow rounded-full bg-white/90 backdrop-blur-md border border-white/40 flex items-center p-1 flatnas-search-form"
+              :class="isWideLayout ? 'xl:max-w-[32rem]' : 'xl:max-w-64'"
               :style="{
                 width: '100%',
                 height: '41px',
