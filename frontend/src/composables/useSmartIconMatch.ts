@@ -492,6 +492,116 @@ const resolveSearchTerms = (form: SmartIconFormState): string[] => {
   return terms;
 };
 
+// --- 规则关键词匹配（纯代码，无 AI）：网址自身图标取不到时，从图标库按关键词规则匹配 ---
+const KEYWORD_STOPWORDS = new Set([
+  "www", "com", "net", "org", "cn", "io", "top", "xyz", "info", "biz", "me",
+  "cc", "tv", "co", "uk", "jp", "kr", "edu", "gov", "mil", "int", "site",
+  "online", "app", "dev", "pro", "the", "and", "for",
+]);
+
+const splitTitleKeywords = (title: string): string[] => {
+  const parts = title
+    .split(/[\s\-_/|·•:：,，.。()（）【】[\]{}'"“”‘’]+/)
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 2);
+  return parts;
+};
+
+const extractHostnameKeywords = (input: string): string[] => {
+  try {
+    const normalized = normalizeUserUrl(input);
+    if (!normalized) return [];
+    const hostname = new URL(normalized).hostname.toLowerCase().replace(/^www\./, "");
+    return hostname
+      .split(".")
+      .map((label) => label.trim())
+      .filter((label) => label.length >= 2 && !KEYWORD_STOPWORDS.has(label) && !/^\d+$/.test(label));
+  } catch {
+    return [];
+  }
+};
+
+const extractRuleKeywords = (form: SmartIconFormState): string[] => {
+  const keywords: string[] = [];
+  const push = (value?: string) => {
+    const kw = value?.trim();
+    if (!kw || kw.length < 2) return;
+    const lower = kw.toLowerCase();
+    if (KEYWORD_STOPWORDS.has(lower)) return;
+    if (!keywords.some((k) => k.toLowerCase() === lower)) keywords.push(kw);
+  };
+
+  if (form.title) {
+    push(form.title);
+    for (const part of splitTitleKeywords(form.title)) push(part);
+  }
+
+  const targetUrl = form.url?.trim() || form.lanUrl?.trim() || "";
+  for (const label of extractHostnameKeywords(targetUrl)) push(label);
+  push(extractKeywordFromUrl(targetUrl));
+
+  const iconInput = form.icon?.trim() || "";
+  if (
+    iconInput &&
+    !iconInput.startsWith("http") &&
+    !iconInput.startsWith("/") &&
+    !iconInput.startsWith("data:")
+  ) {
+    push(iconInput);
+  }
+
+  return keywords;
+};
+
+const ruleMatchScore = (icon: AliIcon, keyword: string): number => {
+  const kw = normalizeKeyword(keyword);
+  if (!kw) return 0;
+  const name = normalizeKeyword(icon.name || "");
+  const cnName = normalizeKeyword(icon.cnName || "");
+  const domain = normalizeKeyword(icon.domain || "");
+
+  let best = 0;
+  if (domain && domain === kw) best = Math.max(best, 120);
+  if (name && name === kw) best = Math.max(best, 90);
+  if (cnName && cnName === kw) best = Math.max(best, 85);
+  if (name && name.startsWith(kw)) best = Math.max(best, 70);
+  if (cnName && cnName.startsWith(kw)) best = Math.max(best, 65);
+  if (name && name.includes(kw)) best = Math.max(best, 50);
+  if (cnName && cnName.includes(kw)) best = Math.max(best, 45);
+  if (name && name.length >= 3 && kw.includes(name)) best = Math.max(best, 30);
+  if (cnName && cnName.length >= 2 && kw.includes(cnName)) best = Math.max(best, 25);
+  return best;
+};
+
+const pickRuleBasedIconMatches = (
+  icons: AliIcon[],
+  keywords: string[],
+  limit = ALI_ICON_LIMIT,
+): RankedSmartIconCandidate[] => {
+  if (keywords.length === 0) return [];
+
+  const scored: RankedSmartIconCandidate[] = [];
+  for (const icon of icons) {
+    let total = 0;
+    keywords.forEach((keyword, index) => {
+      const weight = index === 0 ? 1 : Math.max(0.4, 1 - index * 0.12);
+      total += ruleMatchScore(icon, keyword) * weight;
+    });
+    if (total <= 0) continue;
+    const url = resolveAliIconUrl(icon);
+    if (!url) continue;
+    scored.push({
+      url,
+      source: "ali" as const,
+      label: resolveAliIconLabel(icon),
+      // 规则匹配分封顶在网址自身图标（140）之下，保证自身图标优先
+      score: Math.min(135, 40 + total),
+    });
+  }
+
+  return scored.sort((a, b) => b.score - a.score).slice(0, limit);
+};
+
 export const useSmartIconMatch = ({ form, onSelect, notify }: SmartIconMatchOptions) => {
   const smartMatchCandidates = shallowRef<SmartIconCandidate[]>([]);
   const showSmartMatchModal = ref(false);
@@ -587,6 +697,15 @@ export const useSmartIconMatch = ({ form, onSelect, notify }: SmartIconMatchOpti
             if (!existing || boostedCandidate.score > existing.score) {
               mergedMatches.set(boostedCandidate.url, boostedCandidate);
             }
+          }
+        }
+
+        // 规则关键词匹配（纯代码）：网址自身图标取不到时靠它兜底
+        const ruleKeywords = extractRuleKeywords(form.value);
+        for (const candidate of pickRuleBasedIconMatches(icons, ruleKeywords)) {
+          const existing = mergedMatches.get(candidate.url);
+          if (!existing || candidate.score > existing.score) {
+            mergedMatches.set(candidate.url, candidate);
           }
         }
 
