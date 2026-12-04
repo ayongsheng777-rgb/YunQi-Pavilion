@@ -62,6 +62,26 @@ var aliIconsSourceURLs = []string{
 	"http://icon-manager3.1851365c.er.aliyun-esa.net/icons.json",
 }
 
+// IconStation (https://github.com/IMGZCQ/iconstation) icon library sources.
+// Each file is {"icons":[{"name":"...","url":"https://..."}]} pointing at
+// GitHub-hosted icon images (HD-Icons, homarr, open-icon-repository, etc.).
+var iconStationSourceURLs = []string{
+	"https://raw.githubusercontent.com/IMGZCQ/iconstation/main/static/json/HDiconsV2.json",
+	"https://raw.githubusercontent.com/IMGZCQ/iconstation/main/static/json/homarr.json",
+	"https://raw.githubusercontent.com/IMGZCQ/iconstation/main/static/json/open-icon.json",
+	"https://raw.githubusercontent.com/IMGZCQ/iconstation/main/static/json/thiings-icons.json",
+	"https://raw.githubusercontent.com/IMGZCQ/iconstation/main/static/json/MacIcons.json",
+}
+
+type iconStationRecord struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+type iconStationFile struct {
+	Icons []iconStationRecord `json:"icons"`
+}
+
 type iconCachePayload struct {
 	URL     string `json:"url"`
 	DataURL string `json:"dataUrl"`
@@ -277,13 +297,21 @@ func GetAliIcons(c *gin.Context) {
 		err   error
 	}
 
-	results := make(chan fetchResult, len(aliIconsSourceURLs))
+	results := make(chan fetchResult, len(aliIconsSourceURLs)+len(iconStationSourceURLs))
 	var wg sync.WaitGroup
 	for _, sourceURL := range aliIconsSourceURLs {
 		wg.Add(1)
 		go func(sourceURL string) {
 			defer wg.Done()
 			icons, err := fetchAliIconsFromSource(client, sourceURL)
+			results <- fetchResult{icons: icons, err: err}
+		}(sourceURL)
+	}
+	for _, sourceURL := range iconStationSourceURLs {
+		wg.Add(1)
+		go func(sourceURL string) {
+			defer wg.Done()
+			icons, err := fetchIconStationFromSource(client, sourceURL)
 			results <- fetchResult{icons: icons, err: err}
 		}(sourceURL)
 	}
@@ -368,6 +396,44 @@ func fetchAliIconsFromSource(client *http.Client, sourceURL string) ([]aliIconRe
 	}
 
 	return normalized, nil
+}
+
+func fetchIconStationFromSource(client *http.Client, sourceURL string) ([]aliIconRecord, error) {
+	resp, err := client.Get(sourceURL)
+	if err != nil {
+		return nil, fmt.Errorf("fetch %s failed: %w", sourceURL, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("fetch %s returned status %d", sourceURL, resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read %s failed: %w", sourceURL, err)
+	}
+
+	var file iconStationFile
+	if err := json.Unmarshal(body, &file); err != nil {
+		return nil, fmt.Errorf("parse %s failed: %w", sourceURL, err)
+	}
+
+	records := make([]aliIconRecord, 0, len(file.Icons))
+	for _, icon := range file.Icons {
+		name := strings.TrimSpace(icon.Name)
+		iconURL := strings.TrimSpace(icon.URL)
+		if name == "" || iconURL == "" {
+			continue
+		}
+		records = append(records, aliIconRecord{
+			Name:        name,
+			CnName:      name,
+			URL:         iconURL,
+			DownloadURL: iconURL,
+		})
+	}
+	return records, nil
 }
 
 func resolveAliIconURL(baseURL *url.URL, raw string) string {
