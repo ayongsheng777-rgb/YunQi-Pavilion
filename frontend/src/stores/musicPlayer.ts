@@ -7,9 +7,6 @@ import { ref, computed } from "vue";
 import {
   fetchMusicConfig,
   fetchSources,
-  fetchMusicUrl,
-  fetchLyric,
-  fetchPic,
   startDownload,
   fetchDownloadTasks,
   fetchPlaylist,
@@ -143,7 +140,7 @@ let playRetryCount = 0;
 // ---------- 播放控制 ----------
 const playTrack = async (info: MusicInfo, list?: MusicInfo[], isRetry = false) => {
   if (!isRetry) playRetryCount = 0;
-  const a = ensureAudio();
+  ensureAudio();
   if (list) {
     queue.value = list;
     currentIndex.value = list.findIndex(
@@ -184,60 +181,76 @@ const playTrack = async (info: MusicInfo, list?: MusicInfo[], isRetry = false) =
     return;
   }
 
-  if (mode.value === "download" || mode.value === "playDownload") {
+  // 只播放 NAS 已下载歌曲：在线歌曲先看歌单里有没有下好的，有就直接放本地文件；
+  // 没有就先下载到 NAS，下完再放本地文件，不再在线直放。
+  const norm = (s: string) =>
+    (s || "").toLowerCase().replace(/[\s\-_·・'"'’‘“”《》<>[\]()（）]/g, "");
+  const sameSong = (name: string, singer: string) =>
+    norm(name) === norm(info.name) && norm(singer) === norm(info.singer);
+  const findDownloaded = (list: PlaylistItem[]) =>
+    list.find((it) => sameSong(it.name, it.singer));
+  const playDownloaded = async (item: PlaylistItem) => {
+    const q = playlistAsQueue(playlist.value);
+    const localInfo = q.find((x) => x.songmid === item.id);
+    if (localInfo) await playTrack(localInfo, q);
+  };
+
+  await refreshPlaylist();
+  const hit = findDownloaded(playlist.value);
+  if (hit) {
+    await playDownloaded(hit);
+    return;
+  }
+
+  // 没下过：先下载到 NAS（已有进行中的同名任务就不重复建）
+  await refreshTasks();
+  const existing = downloadTasks.value.find((x) => sameSong(x.name, x.singer));
+  if (!existing || existing.status === "failed") {
     try {
       await startDownload(info.source, info, quality.value);
-      showNotice(`已开始下载：${info.name}`);
-      void refreshTasks();
     } catch (e) {
       showNotice("下载启动失败：" + (e as Error).message);
-    }
-  }
-  if (mode.value === "download") return;
-
-  resolving.value = true;
-  try {
-    // 取址失败自动降档重试（引擎侧也会降档，这里再兜一层播放失败）
-    const ladder = ["flac24bit", "flac", "320k", "128k"];
-    const startIdx = Math.max(0, ladder.indexOf(quality.value));
-    let lastErr: unknown = null;
-    let played = false;
-    for (const q of ladder.slice(startIdx)) {
-      try {
-        const url = await fetchMusicUrl(info.source, info, q);
-        a.src = url;
-        await a.play();
-        played = true;
-        break;
-      } catch (e) {
-        lastErr = e;
-      }
-    }
-    if (!played) throw lastErr ?? new Error("拿不到播放地址");
-    isPlaying.value = true;
-    playRetryCount = 0;
-    lyricLines.value = [];
-    fetchLyric(info.source, info).then((r) => {
-      if (r && r.lyric && current.value?.songmid === info.songmid) {
-        lyricLines.value = parseLrc(r.lyric);
-      }
-    });
-    coverUrl.value = info.img || "";
-    if (!coverUrl.value) {
-      fetchPic(info.source, info).then((p) => {
-        if (p && current.value?.songmid === info.songmid) coverUrl.value = p;
-      });
-    }
-  } catch (e) {
-    // 降档也失败：队列里还有歌就自动跳下一首，不卡在报错上
-    if (queue.value.length > 1 && playRetryCount < queue.value.length) {
-      playRetryCount += 1;
-      resolving.value = false;
-      void step(1, true);
       return;
     }
-    playError.value = "播放失败：" + (e as Error).message;
-    isPlaying.value = false;
+  }
+  if (mode.value === "download") {
+    showNotice(`已开始下载：${info.name}`);
+    void refreshTasks();
+    return;
+  }
+  showNotice(`还没下载到 NAS，正在下载，下完自动播放：${info.name}`);
+  resolving.value = true;
+  try {
+    // 等这首歌的下载任务完成（最多等 5 分钟）
+    const deadline = Date.now() + 5 * 60 * 1000;
+    let done = false;
+    let failed = "";
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 3000));
+      await refreshTasks();
+      const t = downloadTasks.value.find((x) => sameSong(x.name, x.singer));
+      if (t?.status === "done") {
+        done = true;
+        break;
+      }
+      if (t?.status === "failed") {
+        failed = t.error || "下载失败";
+        break;
+      }
+    }
+    if (!done) {
+      playError.value = failed ? "下载失败：" + failed : "下载还没完成，去下载列表看看";
+      isPlaying.value = false;
+      return;
+    }
+    await refreshPlaylist();
+    const item = findDownloaded(playlist.value);
+    if (!item) {
+      playError.value = "下载完成但歌单里没找到这首歌";
+      isPlaying.value = false;
+      return;
+    }
+    await playDownloaded(item);
   } finally {
     resolving.value = false;
   }
