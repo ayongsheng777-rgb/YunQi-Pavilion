@@ -424,6 +424,7 @@ func GetPublicIcons(c *gin.Context) {
 		CnName string `json:"cnName"`
 		Domain string `json:"domain"`
 		URL    string `json:"url"`
+		Img    string `json:"img"`
 	}
 	icons := make([]publicIcon, 0, len(page))
 	for _, icon := range page {
@@ -436,6 +437,7 @@ func GetPublicIcons(c *gin.Context) {
 			CnName: icon.CnName,
 			Domain: icon.Domain,
 			URL:    u,
+			Img:    "/openapi/icons/img?name=" + url.QueryEscape(icon.Name),
 		})
 	}
 
@@ -447,6 +449,61 @@ func GetPublicIcons(c *gin.Context) {
 		"limit":   limit,
 		"icons":   icons,
 	})
+}
+
+// GetPublicIconImage serves an icon image by exact name from the merged library.
+// The image is fetched through the backend proxy client (so GitHub-hosted icons
+// work even where direct access is unreliable) and cached to icon-cache.
+// GET /openapi/icons/img?name=<icon name>
+func GetPublicIconImage(c *gin.Context) {
+	name := strings.TrimSpace(c.Query("name"))
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "name is required"})
+		return
+	}
+
+	merged, errs := getMergedIcons()
+	if len(merged) == 0 {
+		c.JSON(http.StatusBadGateway, gin.H{
+			"success": false,
+			"error":   "Failed to fetch icons from all upstream sources",
+			"details": strings.Join(errs, "; "),
+		})
+		return
+	}
+
+	var target *aliIconRecord
+	for i := range merged {
+		if strings.EqualFold(merged[i].Name, name) || strings.EqualFold(merged[i].CnName, name) {
+			target = &merged[i]
+			break
+		}
+	}
+	if target == nil {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": "icon not found"})
+		return
+	}
+
+	u := strings.TrimSpace(target.DownloadURL)
+	if u == "" {
+		u = strings.TrimSpace(target.URL)
+	}
+	if u == "" {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": "icon has no image url"})
+		return
+	}
+
+	content, contentType, iconErr := fetchIconFromURL(u)
+	if iconErr != nil {
+		respondIconError(c, iconErr)
+		return
+	}
+
+	// Best-effort disk cache so the file also exists under /icon-cache/.
+	_, _, _ = cacheNormalizedIconContent(content, contentType)
+
+	c.Header("Cache-Control", "public, max-age=86400")
+	c.Data(http.StatusOK, contentType, content)
 }
 
 func fetchAliIconsFromSource(client *http.Client, sourceURL string) ([]aliIconRecord, error) {

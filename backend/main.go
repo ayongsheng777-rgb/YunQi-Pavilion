@@ -515,6 +515,8 @@ func main() {
 	// 模块 4：图标库公开接口（免鉴权，供外部程序调用；局域网与隧道域名均可达）
 	// GET /openapi/icons?q=关键词&limit=100&offset=0
 	r.GET(mountPath(basePath, "/openapi/icons"), handlers.GetPublicIcons)
+	// GET /openapi/icons/img?name=图标名（按名取图，经后端代理取图并缓存）
+	r.GET(mountPath(basePath, "/openapi/icons/img"), handlers.GetPublicIconImage)
 
 	port := os.Getenv("PORT")
 	if port == "" {
