@@ -553,6 +553,24 @@ const extractRuleKeywords = (form: SmartIconFormState): string[] => {
   return keywords;
 };
 
+const isSubsequence = (needle: string, haystack: string): boolean => {
+  if (!needle || !haystack) return false;
+  let i = 0;
+  for (const ch of haystack) {
+    if (ch === needle[i]) i += 1;
+    if (i >= needle.length) return true;
+  }
+  return i >= needle.length;
+};
+
+const cjkBigrams = (value: string): Set<string> => {
+  const set = new Set<string>();
+  for (let i = 0; i + 1 < value.length; i += 1) {
+    set.add(value.slice(i, i + 2));
+  }
+  return set;
+};
+
 const ruleMatchScore = (icon: AliIcon, keyword: string): number => {
   const kw = normalizeKeyword(keyword);
   if (!kw) return 0;
@@ -570,6 +588,21 @@ const ruleMatchScore = (icon: AliIcon, keyword: string): number => {
   if (cnName && cnName.includes(kw)) best = Math.max(best, 45);
   if (name && name.length >= 3 && kw.includes(name)) best = Math.max(best, 30);
   if (cnName && cnName.length >= 2 && kw.includes(cnName)) best = Math.max(best, 25);
+  // 缩写子序列：如 tg → telegram
+  if (kw.length >= 2 && name && isSubsequence(kw, name)) best = Math.max(best, 35);
+  if (kw.length >= 2 && cnName && isSubsequence(kw, cnName)) best = Math.max(best, 32);
+  // 中文二字词组重叠：如 电商数据采集 与 数据库 共享「数据」
+  if (/[一-鿿]/.test(kw)) {
+    const kwGrams = cjkBigrams(kw);
+    for (const field of [cnName, name]) {
+      if (!field || !/[一-鿿]/.test(field)) continue;
+      let overlap = 0;
+      for (const gram of cjkBigrams(field)) {
+        if (kwGrams.has(gram)) overlap += 1;
+      }
+      if (overlap > 0) best = Math.max(best, Math.min(60, 25 + overlap * 18));
+    }
+  }
   return best;
 };
 
