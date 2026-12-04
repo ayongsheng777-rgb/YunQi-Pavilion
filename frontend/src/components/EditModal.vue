@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, computed, shallowRef, onMounted, onUnmounted } from "vue";
-import type { NavItem } from "@/types";
+import type { AliIcon, NavItem } from "@/types";
 import { useSmartIconMatch } from "@/composables/useSmartIconMatch";
 import { useMainStore } from "../stores/main";
 import IconUploader from "./IconUploader.vue";
@@ -135,6 +135,58 @@ const {
   form,
   onSelect: onIconSelect,
 });
+
+// 图标库（浏览/筛选全部图标库，点击选取）
+const showIconLibrary = ref(false);
+const iconLibraryLoading = ref(false);
+const iconLibrarySearch = ref("");
+const iconLibraryAll = shallowRef<AliIcon[]>([]);
+const iconLibraryLimit = ref(120);
+let iconLibraryLoaded = false;
+
+const resolveLibraryIconUrl = (icon: AliIcon): string =>
+  (icon.downloadUrl || icon.url || "").trim();
+
+const iconLibraryFiltered = computed(() => {
+  const q = iconLibrarySearch.value.trim().toLowerCase();
+  const list = iconLibraryAll.value;
+  if (!q) return list;
+  return list.filter((icon) =>
+    [icon.name, icon.cnName, icon.domain].some((v) =>
+      (v || "").toLowerCase().includes(q),
+    ),
+  );
+});
+
+const iconLibraryVisible = computed(() =>
+  iconLibraryFiltered.value.slice(0, iconLibraryLimit.value),
+);
+
+const openIconLibrary = async () => {
+  showIconLibrary.value = true;
+  iconLibraryLimit.value = 120;
+  if (iconLibraryLoaded) return;
+  iconLibraryLoading.value = true;
+  try {
+    const res = await fetch("/api/ali-icons");
+    if (res.ok) {
+      const data = await res.json();
+      iconLibraryAll.value = Array.isArray(data) ? (data as AliIcon[]) : [];
+      iconLibraryLoaded = true;
+    }
+  } catch (e) {
+    console.warn("Failed to load icon library", e);
+  } finally {
+    iconLibraryLoading.value = false;
+  }
+};
+
+const selectLibraryIcon = (icon: AliIcon) => {
+  const url = resolveLibraryIconUrl(icon);
+  if (!url) return;
+  onIconSelect(url);
+  showIconLibrary.value = false;
+};
 
 // 监听弹窗打开，初始化表单
 watch(
@@ -816,6 +868,16 @@ const submit = async () => {
                   </svg>
                   {{ isSmartMatching ? "匹配中..." : "智能匹配" }}
                 </button>
+                <button
+                  type="button"
+                  @click.prevent="openIconLibrary"
+                  class="text-xs flex items-center gap-1 px-3 py-1.5 rounded-lg font-medium transition-all shrink-0 bg-purple-50 text-purple-600 hover:bg-purple-100"
+                >
+                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
+                  </svg>
+                  图标库
+                </button>
               </div>
 
               <div
@@ -874,6 +936,76 @@ const submit = async () => {
                 >
                   请尝试修改标题、链接，或直接手动上传图标。
                 </div>
+              </div>
+
+              <div
+                v-if="showIconLibrary"
+                class="rounded-xl border border-purple-100 bg-purple-50/60 px-3 py-2.5"
+              >
+                <div class="flex items-center justify-between gap-3">
+                  <span class="text-xs text-gray-600 truncate">
+                    {{
+                      iconLibraryLoading
+                        ? "正在加载图标库..."
+                        : `图标库 · 共 ${iconLibraryFiltered.length} 个，点击选取`
+                    }}
+                  </span>
+                  <button
+                    type="button"
+                    @click="showIconLibrary = false"
+                    class="text-xs text-gray-400 hover:text-gray-600 shrink-0"
+                    title="收起"
+                  >
+                    收起
+                  </button>
+                </div>
+
+                <input
+                  v-model="iconLibrarySearch"
+                  type="text"
+                  placeholder="搜索图标名称..."
+                  class="mt-2 w-full text-xs px-2.5 py-1.5 rounded-lg border border-purple-100 bg-white focus:outline-none focus:border-purple-300"
+                />
+
+                <div
+                  v-if="iconLibraryLoading"
+                  class="mt-3 flex items-center justify-center py-6"
+                >
+                  <span class="w-5 h-5 border-2 border-purple-500 border-t-transparent rounded-full animate-spin"></span>
+                </div>
+
+                <div
+                  v-else-if="iconLibraryVisible.length > 0"
+                  class="mt-2 grid grid-cols-6 gap-2 max-h-72 overflow-y-auto pr-1"
+                >
+                  <button
+                    v-for="icon in iconLibraryVisible"
+                    :key="resolveLibraryIconUrl(icon) + icon.name"
+                    type="button"
+                    @click="selectLibraryIcon(icon)"
+                    :title="icon.cnName || icon.name"
+                    class="group aspect-square rounded-lg border border-transparent bg-white/90 hover:border-purple-200 hover:bg-white hover:shadow-sm flex items-center justify-center overflow-hidden transition-all"
+                  >
+                    <img
+                      :src="store.getAssetUrl(resolveLibraryIconUrl(icon))"
+                      class="w-full h-full object-contain p-1.5 transition-transform group-hover:scale-110"
+                      loading="lazy"
+                    />
+                  </button>
+                </div>
+
+                <div v-else class="mt-2 text-xs text-gray-400">
+                  没有找到匹配的图标，换个关键词试试。
+                </div>
+
+                <button
+                  v-if="!iconLibraryLoading && iconLibraryFiltered.length > iconLibraryLimit"
+                  type="button"
+                  @click="iconLibraryLimit += 120"
+                  class="mt-2 w-full text-xs py-1.5 rounded-lg bg-white text-purple-600 border border-purple-100 hover:bg-purple-50 transition-all"
+                >
+                  显示更多（已显示 {{ iconLibraryVisible.length }} / {{ iconLibraryFiltered.length }}）
+                </button>
               </div>
 
               <!-- 缩放滑块 -->
