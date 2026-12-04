@@ -512,6 +512,10 @@ func main() {
 	// 模块 3：MCP 服务端（token 鉴权，JSON-RPC 2.0 over HTTP）
 	r.POST(mountPath(basePath, "/mcp"), yunqi.OpenAPIAuthMiddleware(), yunqi.MCPHandle)
 
+	// 模块 4：图标库公开接口（免鉴权，供外部程序调用；局域网与隧道域名均可达）
+	// GET /openapi/icons?q=关键词&limit=100&offset=0
+	r.GET(mountPath(basePath, "/openapi/icons"), handlers.GetPublicIcons)
+
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "3000"

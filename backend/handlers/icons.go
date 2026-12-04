@@ -275,14 +275,16 @@ func CacheIcon(c *gin.Context) {
 	log.Printf("[icon-cache] source=%s cache_hit=%t duration_ms=%d status=ok size=%d", sourceType, cacheHit, time.Since(start).Milliseconds(), len(content))
 }
 
-// GetAliIcons proxies the request to Alibaba Icon Manager to avoid CORS issues
-func GetAliIcons(c *gin.Context) {
+// getMergedIcons returns the merged icon library (nasicon + IconStation),
+// using the 24h in-memory cache. The second return value collects upstream
+// fetch errors (empty when at least one source succeeded).
+func getMergedIcons() ([]aliIconRecord, []string) {
 	aliIconsMutex.RLock()
 	if aliIconsCache.Data != nil && time.Since(aliIconsCache.Timestamp) < aliIconsCacheDuration {
-		data := aliIconsCache.Data
-		aliIconsMutex.RUnlock()
-		c.JSON(http.StatusOK, data)
-		return
+		if cached, ok := aliIconsCache.Data.([]aliIconRecord); ok {
+			aliIconsMutex.RUnlock()
+			return cached, nil
+		}
 	}
 	aliIconsMutex.RUnlock()
 
@@ -343,11 +345,7 @@ func GetAliIcons(c *gin.Context) {
 	}
 
 	if len(merged) == 0 {
-		c.JSON(http.StatusBadGateway, gin.H{
-			"error":   "Failed to fetch icons from all upstream sources",
-			"details": strings.Join(errs, "; "),
-		})
-		return
+		return nil, errs
 	}
 
 	// Update cache
@@ -356,7 +354,99 @@ func GetAliIcons(c *gin.Context) {
 	aliIconsCache.Timestamp = time.Now()
 	aliIconsMutex.Unlock()
 
+	return merged, errs
+}
+
+// GetAliIcons proxies the request to Alibaba Icon Manager to avoid CORS issues
+func GetAliIcons(c *gin.Context) {
+	merged, errs := getMergedIcons()
+	if len(merged) == 0 {
+		c.JSON(http.StatusBadGateway, gin.H{
+			"error":   "Failed to fetch icons from all upstream sources",
+			"details": strings.Join(errs, "; "),
+		})
+		return
+	}
 	c.JSON(http.StatusOK, merged)
+}
+
+// GetPublicIcons is the public (no-auth) icon library API for external callers.
+// Query params: q (keyword filter on name/cnName/domain), limit (default 100,
+// max 1000), offset (default 0). Returns direct image URLs.
+func GetPublicIcons(c *gin.Context) {
+	merged, errs := getMergedIcons()
+	if len(merged) == 0 {
+		c.JSON(http.StatusBadGateway, gin.H{
+			"success": false,
+			"error":   "Failed to fetch icons from all upstream sources",
+			"details": strings.Join(errs, "; "),
+		})
+		return
+	}
+
+	q := strings.ToLower(strings.TrimSpace(c.Query("q")))
+	limit := 100
+	if v, err := strconv.Atoi(c.Query("limit")); err == nil && v > 0 {
+		limit = v
+	}
+	if limit > 1000 {
+		limit = 1000
+	}
+	offset := 0
+	if v, err := strconv.Atoi(c.Query("offset")); err == nil && v > 0 {
+		offset = v
+	}
+
+	filtered := merged
+	if q != "" {
+		filtered = make([]aliIconRecord, 0, len(merged))
+		for _, icon := range merged {
+			if strings.Contains(strings.ToLower(icon.Name), q) ||
+				strings.Contains(strings.ToLower(icon.CnName), q) ||
+				strings.Contains(strings.ToLower(icon.Domain), q) {
+				filtered = append(filtered, icon)
+			}
+		}
+	}
+
+	total := len(filtered)
+	page := []aliIconRecord{}
+	if offset < total {
+		end := offset + limit
+		if end > total {
+			end = total
+		}
+		page = filtered[offset:end]
+	}
+
+	type publicIcon struct {
+		Name   string `json:"name"`
+		CnName string `json:"cnName"`
+		Domain string `json:"domain"`
+		URL    string `json:"url"`
+	}
+	icons := make([]publicIcon, 0, len(page))
+	for _, icon := range page {
+		u := strings.TrimSpace(icon.DownloadURL)
+		if u == "" {
+			u = strings.TrimSpace(icon.URL)
+		}
+		icons = append(icons, publicIcon{
+			Name:   icon.Name,
+			CnName: icon.CnName,
+			Domain: icon.Domain,
+			URL:    u,
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"total":   total,
+		"count":   len(icons),
+		"offset":  offset,
+		"limit":   limit,
+		"icons":   icons,
+	})
 }
 
 func fetchAliIconsFromSource(client *http.Client, sourceURL string) ([]aliIconRecord, error) {
