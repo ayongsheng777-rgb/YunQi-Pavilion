@@ -4865,6 +4865,7 @@ document.querySelector('.card-item').addEventListener('click', () => {
                   <div class="px-3 py-1.5 rounded-lg bg-white border border-gray-200 break-all">POST {{ openapiBase }}/itdaily/push <span class="text-gray-400">— 推送日报（Body 为日报 JSON，Header 带 Authorization）</span></div>
                 </div>
                 <p class="text-xs text-green-600 mt-2">✅ n8n 已在云栖阁同一项目组内运行（OESP），工作流已配好推送节点，每天自动同步</p>
+                <p class="text-xs text-gray-400 mt-1">注：上面显示的是公网地址（给外部机器调用）；n8n 实际推送走项目内网 http://yunqi-pavilion:3000/openapi/v1/itdaily/push，容器直连不绕公网，已经是最快路径，不用改。</p>
               </div>
 
               <!-- 云栖阁：AI 聊天模型设置 -->
