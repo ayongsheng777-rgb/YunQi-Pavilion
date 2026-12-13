@@ -1,5 +1,6 @@
 import { ref, shallowRef, type Ref } from "vue";
 import type { AliIcon } from "@/types";
+import { useAuthStore } from "@/stores/auth";
 import Fuse from "fuse.js";
 
 export interface SmartIconCandidate {
@@ -788,7 +789,50 @@ export const useSmartIconMatch = ({ form, onSelect, notify }: SmartIconMatchOpti
       }
     };
 
-    await Promise.allSettled([searchAliTask(), fetchFaviconTask()]);
+    // 图标发现（后端抓取网站自身图标）：分数在自身 favicon(140) 之下、规则匹配(≤135) 之上
+    const discoverIconsTask = async () => {
+      try {
+        const targetUrl = form.value.url?.trim() || form.value.lanUrl?.trim() || "";
+        const normalizedTargetUrl = normalizeUserUrl(targetUrl);
+        if (!normalizedTargetUrl) return;
+
+        const res = await fetch("/api/discover-icons", {
+          method: "POST",
+          headers: { ...useAuthStore().getHeaders() },
+          body: JSON.stringify({ url: normalizedTargetUrl }),
+          signal: abortController.signal,
+        });
+        if (!res.ok) return;
+
+        const data = await res.json().catch(() => null);
+        const icons = Array.isArray(data?.icons) ? data.icons : [];
+        const sorted = [...icons].sort(
+          (a, b) => (Number(b?.score) || 0) - (Number(a?.score) || 0),
+        );
+        for (const icon of sorted) {
+          if (activeRunId.value !== runId) break;
+          const preview =
+            typeof icon?.previewDataUrl === "string" ? icon.previewDataUrl.trim() : "";
+          if (!preview) continue;
+          if (preview.startsWith("data:") && !(await validateDataUriIcon(preview))) continue;
+
+          const rawScore = Number(icon?.score) || 0;
+          const bonus = rawScore > 1 ? Math.min(1, rawScore / 100) : Math.max(0, Math.min(1, rawScore));
+          await addCandidate({
+            url: preview,
+            source: "favicon",
+            label: "网站图标",
+            score: Math.min(139, 138 + bonus),
+          });
+        }
+      } catch (e) {
+        if (isAbortError(e)) return;
+        // 图标发现失败静默忽略，不影响其他匹配来源
+        console.warn("Discover icons failed", e);
+      }
+    };
+
+    await Promise.allSettled([searchAliTask(), fetchFaviconTask(), discoverIconsTask()]);
 
     if (activeRunId.value !== runId) return;
 

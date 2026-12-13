@@ -18,7 +18,6 @@ services:
       - ./PC:/app/server/PC #映射背景路径
       - ./APP:/app/server/APP #映射移动端背景路径
       - ./doc:/app/server/doc #映射文件传输助手路径
-      - /var/run/docker.sock:/var/run/docker.sock #映射Docker Socket
       - /vol1/1000/music-downloads:/downloads #音乐下载目录（LX 集成）
       - /vol1:/nas/vol1 #整盘挂载：下载目录可填 vol1 下任意路径
       - /vol2:/nas/vol2 #整盘挂载：下载目录可填 vol2 下任意路径

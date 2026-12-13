@@ -1438,7 +1438,6 @@ func UpdateSystemConfig(c *gin.Context) {
 		return
 	}
 
-	InitDocker()
 
 	c.JSON(http.StatusOK, sysConfig)
 }

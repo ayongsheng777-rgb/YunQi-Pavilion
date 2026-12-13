@@ -17,10 +17,6 @@ export interface NavItem {
   backgroundBlur?: number;
   backgroundMask?: number;
   iconSize?: number;
-  containerId?: string;
-  containerName?: string;
-  allowRestart?: boolean;
-  allowStop?: boolean;
 }
 
 export interface NavGroup {
@@ -192,8 +188,6 @@ export interface AppConfig {
 
 export interface SystemConfig {
   authMode: "single" | "multi";
-  enableDocker: boolean;
-  dockerHost?: string;
 }
 
 export interface WidgetConfig {
