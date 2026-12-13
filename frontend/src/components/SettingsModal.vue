@@ -4860,11 +4860,11 @@ document.querySelector('.card-item').addEventListener('click', () => {
               <!-- 云栖阁：n8n 工作流接口 -->
               <div class="bg-gray-50 p-5 rounded-xl border border-gray-200 mb-6">
                 <h5 class="text-sm font-bold text-gray-900 mb-2">🔄 n8n 工作流接口 <span class="text-xs font-normal text-gray-500">（IT&AI 日报自动推送用）</span></h5>
-                <p class="text-xs text-gray-500 mb-3">n8n 上的「Workflow-02 IT&AI日报」每天 19 点生成日报后，推送到下面接口，云栖阁首页的「IT&AI 日报」小组件会自动更新。钥匙与上方 MCP 共用同一把。</p>
+                <p class="text-xs text-gray-500 mb-3">同项目组的 n8n（yunqi-n8n）上「Workflow-02 IT&AI日报」每天 19 点生成日报后，经项目内网推送到下面接口，云栖阁首页的「IT&AI 日报」小组件会自动更新。钥匙与上方 MCP 共用同一把。</p>
                 <div class="space-y-1 text-xs font-mono">
                   <div class="px-3 py-1.5 rounded-lg bg-white border border-gray-200 break-all">POST {{ openapiBase }}/itdaily/push <span class="text-gray-400">— 推送日报（Body 为日报 JSON，Header 带 Authorization）</span></div>
                 </div>
-                <p class="text-xs text-green-600 mt-2">✅ OECT 的 n8n 工作流已配好推送节点，每天自动同步</p>
+                <p class="text-xs text-green-600 mt-2">✅ n8n 已在云栖阁同一项目组内运行（OESP），工作流已配好推送节点，每天自动同步</p>
               </div>
 
               <!-- 云栖阁：AI 聊天模型设置 -->
