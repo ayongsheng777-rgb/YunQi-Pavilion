@@ -1,0 +1,272 @@
+{
+  "updatedAt": "2026-12-13T11:39:57.000Z",
+  "createdAt": "2026-07-31T07:32:00.019Z",
+  "id": "WlSfdM4wu8FOz0gQ",
+  "name": "Workflow-02 IT&AI日报",
+  "description": null,
+  "active": true,
+  "isArchived": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 19
+            }
+          ]
+        }
+      },
+      "id": "1231bed1-6489-4da1-9411-aa94b810be6e",
+      "name": "每日19点触发",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -256,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT title, source, category, section, subcategory, brief, brand, model, summary, problem, solution, keywords, url, date FROM hardware_news WHERE date >= NOW() - INTERVAL '24 hours' ORDER BY date DESC;",
+        "options": {}
+      },
+      "id": "947220f2-19db-4bb3-a905-0256c61f9838",
+      "name": "读取24小时新闻",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [
+        -48,
+        304
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "BWYymFuV7ptE4R2h",
+          "name": "hardware-ai Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 去重 + 按板块分组 + 生成带序号的文本；导出 序号→链接 映射与分组结构\nconst SECTION_ORDER = ['游娱', '硬件', '软件', '行业', 'AI'];\nconst items = $input.all();\nif (items.length === 0) {\n  return [{ json: { newsText: '', count: 0, rawCount: 0, links: [], sections: [] } }];\n}\nconst seen = new Map();\nfor (const it of items) {\n  const n = it.json;\n  const key = (n.title || '').trim();\n  if (!key || seen.has(key)) continue; // 查询已按时间倒序，保留最新一条\n  seen.set(key, n);\n}\nconst uniq = Array.from(seen.values());\nconst buckets = {};\nSECTION_ORDER.forEach((s) => { buckets[s] = []; });\nfor (const n of uniq) {\n  const s = SECTION_ORDER.includes(n.section) ? n.section : '行业';\n  buckets[s].push(n);\n}\nlet idx = 0;\nconst links = [];\nconst sections = [];\nlet text = '';\nfor (const s of SECTION_ORDER) {\n  const arr = buckets[s];\n  if (arr.length === 0) continue;\n  text += '\\n===== 【' + s + '】共 ' + arr.length + ' 条 =====\\n';\n  const list = [];\n  for (const n of arr) {\n    idx += 1;\n    const url = (n.url || '').trim();\n    links.push({ idx: idx, title: (n.title || '').trim(), url: url });\n    list.push({\n      idx: idx, title: (n.title || '').trim(), url: url, brief: n.brief || '',\n      subcategory: n.subcategory || s, problem: n.problem || '', solution: n.solution || ''\n    });\n    text += '#' + idx + ' [' + (n.subcategory || s) + '] ' + n.title + '\\n来源:' + (n.source || '') + ' 品牌:' + (n.brand || '') + ' 型号:' + (n.model || '') + '\\n要点:' + (n.brief || '') + '\\n' + (n.problem ? '问题:' + n.problem + ' 方案:' + n.solution : '') + '\\n';\n  }\n  sections.push({ name: s, items: list });\n}\nreturn [{ json: { newsText: text, count: idx, rawCount: items.length, links: links, sections: sections } }];\n"
+      },
+      "id": "60f8ce43-eef0-4117-807f-9caed3a25c8a",
+      "name": "整理新闻文本",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        192,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 纯模板渲染：不调用 AI，直接由采集数据生成日报结构\nconst src = $input.first().json || {};\nconst reportDate = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);\nconst count = src.count || 0;\nconst inSections = src.sections || [];\n\nconst sections = [];\nconst bugs = [];\nfor (const s of inSections) {\n  const list = [];\n  for (const n of (s.items || [])) {\n    list.push({\n      idx: n.idx,\n      title: (n.title || '').trim(),\n      url: n.url || '',\n      brief: (n.brief || '').trim(),\n      subcategory: n.subcategory || s.name,\n      impact: '',\n      advice: ''\n    });\n    if (n.problem) bugs.push({ title: (n.title || '').trim(), url: n.url || '', problem: n.problem, solution: n.solution || '' });\n  }\n  if (list.length > 0) sections.push({ name: s.name, items: list });\n}\n\nconst dist = sections.map((s) => s.name + ' ' + s.items.length + ' 条').join(' · ');\nconst trend = count > 0 ? ('今日共 ' + count + ' 条：' + dist + '。') : '';\n\nlet rawText = '';\nif (count === 0) {\n  rawText = '今天没有采集到新的 IT/AI 相关新闻，日报略过。';\n} else {\n  const lines = ['# IT&AI 日报 · ' + reportDate, '', '今日共 ' + count + ' 条：' + dist, ''];\n  for (const s of sections) {\n    lines.push('## ' + s.name + '（' + s.items.length + ' 条）');\n    for (const it of s.items) {\n      lines.push(it.idx + '. ' + it.title);\n      if (it.brief) lines.push('   摘要：' + it.brief);\n      if (it.url) lines.push('   链接：' + it.url);\n    }\n    lines.push('');\n  }\n  rawText = lines.join('\\n');\n}\n\nreturn [{ json: { reportDate, count, sections, bugs, trend, rawText } }];\n"
+      },
+      "id": "cc6b2eb6-7ee9-431e-af65-3e2cd4af6f7d",
+      "name": "解析日报",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        848,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {} }}",
+        "options": {}
+      },
+      "id": "424dc989-4570-4117-a20b-c41975822934",
+      "name": "获取飞书Token",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1072,
+        304
+      ],
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "FslAppCred000001",
+          "name": "Feishu App"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 渲染飞书卡片：1 条概览卡 + 每个板块 1 条（超限自动分片）\nfunction linkTitle(title, url) {\n  const t = String(title || '').replace(/[\\[\\]]/g, '').trim();\n  if (!url) return t;\n  return '[' + t + '](' + url + ')';\n}\nfunction byteLen(s) { return Buffer.byteLength(s, 'utf8'); }\nconst MAX_BYTES = 24000;\nconst SECTION_META = {\n  '游娱': { emoji: '\\uD83C\\uDFAE', tpl: 'carmine' },\n  '硬件': { emoji: '\\uD83D\\uDDA5\\uFE0F', tpl: 'blue' },\n  '软件': { emoji: '\\uD83D\\uDCBB', tpl: 'turquoise' },\n  '行业': { emoji: '\\uD83C\\uDFED', tpl: 'orange' },\n  'AI':   { emoji: '\\uD83E\\uDD16', tpl: 'purple' }\n};\nconst RECEIVE_ID = 'ou_<FEISHU_RECEIVE_OPEN_ID>';\n\nfunction buildOverviewCard(j) {\n  const elements = [];\n  const dist = (j.sections || []).map((s) => s.name + ' ' + s.items.length).join(' · ');\n  elements.push({ tag: 'div', text: { tag: 'lark_md', content: '**今日 ' + j.count + ' 条**\\n' + dist } });\n  if (j.trend) {\n    elements.push({ tag: 'hr' });\n    elements.push({ tag: 'div', text: { tag: 'lark_md', content: '**\\uD83D\\uDCC8 今日概览**\\n' + j.trend } });\n  }\n  if (j.bugs && j.bugs.length > 0) {\n    elements.push({ tag: 'hr' });\n    let bm = '**\\uD83D\\uDC1B 今日 Bug / 故障速报**\\n';\n    j.bugs.forEach((b, k) => {\n      bm += '\\n**' + (k + 1) + '. ' + linkTitle(b.title, b.url) + '**';\n      if (b.problem) bm += '\\n问题：' + b.problem;\n      if (b.solution) bm += '\\n解决：' + b.solution;\n    });\n    elements.push({ tag: 'div', text: { tag: 'lark_md', content: bm } });\n  }\n  return {\n    config: { wide_screen_mode: true },\n    header: { template: 'indigo', title: { tag: 'plain_text', content: '\\uD83D\\uDCF0 IT&AI日报 · ' + j.reportDate } },\n    elements: elements\n  };\n}\n\nfunction buildSectionCard(name, items, startNo, partSuffix) {\n  const meta = SECTION_META[name] || { emoji: '\\uD83D\\uDCCC', tpl: 'grey' };\n  let md = '';\n  items.forEach((h, k) => {\n    md += (k > 0 ? '\\n' : '') + '**' + (startNo + k) + '. ' + linkTitle(h.title, h.url) + '**';\n    if (h.brief) md += '\\n简要：' + h.brief;\n    if (h.impact) md += '\\n影响：' + h.impact;\n    if (h.advice) md += '\\n建议：' + h.advice;\n  });\n  return {\n    config: { wide_screen_mode: true },\n    header: { template: meta.tpl, title: { tag: 'plain_text', content: meta.emoji + ' ' + name + ' · ' + items.length + ' 条' + (partSuffix || '') } },\n    elements: [{ tag: 'div', text: { tag: 'lark_md', content: md } }]\n  };\n}\n\nfunction chunkSection(name, items) {\n  const chunks = [];\n  let cur = [];\n  for (const it of items) {\n    const trial = cur.concat([it]);\n    if (cur.length > 0 && byteLen(JSON.stringify(buildSectionCard(name, trial, 1, ''))) > MAX_BYTES) {\n      chunks.push(cur); cur = [it];\n    } else { cur = trial; }\n  }\n  if (cur.length > 0) chunks.push(cur);\n  return chunks;\n}\n\nconst pushMsg = async (tok, card) => this.helpers.httpRequest({\n  method: 'POST',\n  url: 'https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=open_id',\n  headers: { 'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json; charset=utf-8' },\n  body: { receive_id: RECEIVE_ID, msg_type: 'interactive', content: JSON.stringify(card) },\n  json: true\n});\n\nfunction errDetail(e) {\n  let detail = e.message;\n  try {\n    const b = e.response && e.response.body;\n    if (b) detail += ' | ' + (typeof b === 'string' ? b : JSON.stringify(b));\n    else if (e.data) detail += ' | ' + JSON.stringify(e.data);\n    else if (e.response && e.response.data) detail += ' | ' + JSON.stringify(e.response.data);\n  } catch (_) {}\n  return detail;\n}\n\nconst cards = $('解析日报').all();\nconst tokens = $input.all();\nconst results = [];\nfor (let i = 0; i < cards.length; i++) {\n  const j = cards[i].json || {};\n  const tok = (tokens[i] && tokens[i].json && tokens[i].json.tenant_access_token) || '';\n  const reportDate = j.reportDate || '';\n  const count = j.count || 0;\n  if (!tok) { results.push({ json: { pushed: false, error: '未获取到飞书token', reportDate, count } }); continue; }\n\n  const jobs = [];\n  jobs.push({ kind: 'overview', card: buildOverviewCard(j) });\n  if (count === 0 || (j.sections || []).length === 0) {\n    jobs.length = 0;\n    jobs.push({ kind: 'overview', card: buildOverviewCard({ reportDate: reportDate, count: 0, sections: [], trend: '', bugs: [] }) });\n  } else {\n    for (const sec of j.sections) {\n      const chunks = chunkSection(sec.name, sec.items);\n      chunks.forEach((chunk, ci) => {\n        const suffix = chunks.length > 1 ? ('（' + (ci + 1) + '/' + chunks.length + '）') : '';\n        jobs.push({ kind: sec.name, card: buildSectionCard(sec.name, chunk, 1, suffix) });\n      });\n    }\n  }\n\n  const sent = [];\n  let failed = null;\n  for (const job of jobs) {\n    try {\n      const r = await pushMsg(tok, job.card);\n      sent.push({ kind: job.kind, msgId: r.data ? r.data.message_id : '', bytes: byteLen(JSON.stringify(job.card)) });\n    } catch (e) { failed = job.kind + ': ' + errDetail(e); break; }\n  }\n  results.push({ json: {\n    pushed: failed === null, reportDate: reportDate, count: count,\n    messages: sent.length, detail: sent, error: failed || undefined\n  }});\n}\nreturn results;\n"
+      },
+      "id": "c022e5bd-6351-4092-a53a-b1d2505ecadc",
+      "name": "飞书推送日报",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1280,
+        304
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://yunqi-pavilion:3000/openapi/v1/itdaily/push",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer <YUNQI_API_TOKEN>"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('解析日报').item.json) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1488,
+        304
+      ],
+      "id": "91720583-35e8-4841-b8f4-4f2440389b82",
+      "name": "HTTP Request"
+    }
+  ],
+  "connections": {
+    "每日19点触发": {
+      "main": [
+        [
+          {
+            "node": "读取24小时新闻",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "读取24小时新闻": {
+      "main": [
+        [
+          {
+            "node": "整理新闻文本",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "整理新闻文本": {
+      "main": [
+        [
+          {
+            "node": "解析日报",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "解析日报": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "获取飞书Token": {
+      "main": [
+        [
+          {
+            "node": "飞书推送日报",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "获取飞书Token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "staticData": {
+    "node:每日20点触发": {
+      "recurrenceRules": [
+        null
+      ],
+      "recurrenceRuleSignatures": [
+        "hours:24"
+      ]
+    },
+    "node:每日19点触发": {
+      "recurrenceRules": [
+        null
+      ],
+      "recurrenceRuleSignatures": [
+        null
+      ]
+    }
+  },
+  "meta": null,
+  "nodeGroups": [],
+  "pinData": {},
+  "versionId": "0949e10d-72fe-40d2-9f6c-86366b26a7f8",
+  "activeVersionId": "0949e10d-72fe-40d2-9f6c-86366b26a7f8",
+  "versionCounter": 51,
+  "triggerCount": 1,
+  "sourceWorkflowId": null,
+  "tags": [],
+  "shared": [
+    {
+      "updatedAt": "2026-07-31T07:32:00.037Z",
+      "createdAt": "2026-07-31T07:32:00.037Z",
+      "role": "workflow:owner",
+      "workflowId": "WlSfdM4wu8FOz0gQ",
+      "projectId": "Bd7ipjWWcG93kLdn",
+      "project": {
+        "updatedAt": "2026-07-31T07:06:50.646Z",
+        "createdAt": "2026-07-31T07:04:11.496Z",
+        "id": "Bd7ipjWWcG93kLdn",
+        "name": "伟 熊 <brave570@qq.com>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "50566e07-4b86-46df-aea1-75a27996132d"
+      }
+    }
+  ],
+  "versionMetadata": {
+    "name": null,
+    "description": null
+  }
+}

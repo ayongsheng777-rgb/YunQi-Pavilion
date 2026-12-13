@@ -1,0 +1,231 @@
+{
+  "updatedAt": "2026-10-30T15:01:22.352Z",
+  "createdAt": "2026-07-31T07:31:30.416Z",
+  "id": "51jwZVsXRG02E84z",
+  "name": "Workflow-01 IT&AI新闻采集",
+  "description": null,
+  "active": true,
+  "isArchived": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 12
+            }
+          ]
+        }
+      },
+      "id": "9dbc81fc-6880-4ef9-85c0-79e0c232b65a",
+      "name": "定时触发",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -260,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// 采集源清单（板块标签 + 源名 + RSS 地址）\nconst UA_SOURCES = [\n  { section: '游娱', name: '机核',            url: 'https://www.gcores.com/rss' },\n  { section: '游娱', name: '游研社',          url: 'https://www.yystv.cn/rss/feed' },\n  { section: '游娱', name: '触乐',            url: 'https://www.chuapp.com/feed' },\n  { section: '硬件', name: 'IT之家',          url: 'https://www.ithome.com/rss/' },\n  { section: '硬件', name: '超能网',          url: 'https://www.expreview.com/rss.php' },\n  { section: '硬件', name: 'TechPowerUp',     url: 'https://www.techpowerup.com/rss/news' },\n  { section: '硬件', name: \"Tom's Hardware\",  url: 'https://www.tomshardware.com/feeds/all' },\n  { section: '软件', name: '少数派',          url: 'https://sspai.com/feed' },\n  { section: '软件', name: '小众软件',        url: 'https://www.appinn.com/feed/' },\n  { section: '软件', name: 'Solidot',         url: 'https://www.solidot.org/index.rss' },\n  { section: '软件', name: 'GitHub Blog',     url: 'https://github.blog/feed/' },\n  { section: '行业', name: '36氪',            url: 'https://www.36kr.com/feed' },\n  { section: '行业', name: '雷锋网',          url: 'https://www.leiphone.com/feed' },\n  { section: '行业', name: '钛媒体',          url: 'https://www.tmtpost.com/feed' },\n  { section: '行业', name: '极客公园',        url: 'https://www.geekpark.net/rss' },\n  { section: 'AI',   name: '量子位',          url: 'https://www.qbitai.com/feed' },\n  { section: 'AI',   name: 'OpenAI Blog',     url: 'https://openai.com/blog/rss.xml' },\n  { section: '硬件', name: '爱范儿',          url: 'https://www.ifanr.com/feed' }\n];\nreturn UA_SOURCES.map((s) => ({ json: s }));\n"
+      },
+      "id": "cf2ee999-faf7-4ec3-8927-103f95bf3e2e",
+      "name": "源清单",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -40,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 25000,
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "id": "88f3d8c4-ba26-4245-9312-12f02a9e15dd",
+      "name": "抓取RSS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        180,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// 解析 RSS → 24h 过滤 → 每源上限 → 去重 → 板块内轮询配额 → 切成 DeepSeek 批次\nconst UA = \"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36\";\nconst WINDOW_MS = 24 * 3600 * 1000;\nconst PER_SOURCE_CAP = 15;\nconst SECTION_CAP = { '游娱': 14, '硬件': 18, '软件': 10, '行业': 14, 'AI': 14 };\nconst SECTION_ORDER = ['游娱', '硬件', '软件', '行业', 'AI'];\nconst BATCH_SIZE = 10;\n\nfunction unescapeHtml(s) {\n  return String(s || '')\n    .replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, '$1')\n    .replace(/<[^>]*>/g, ' ')\n    .replace(/&lt;/g, '<').replace(/&gt;/g, '>')\n    .replace(/&quot;/g, '\"').replace(/&#39;/g, \"'\").replace(/&apos;/g, \"'\")\n    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')\n    .replace(/\\s+/g, ' ').trim();\n}\nfunction pickTag(block, names) {\n  for (const n of names) {\n    const re = new RegExp('<' + n + '(?:\\\\s[^>]*)?>([\\\\s\\\\S]*?)<\\\\/' + n + '>', 'i');\n    const m = block.match(re);\n    if (m) return m[1];\n  }\n  return '';\n}\nfunction parseFeed(xml) {\n  const out = [];\n  const blocks = String(xml || '').match(/<(?:item|entry)(?:\\s[^>]*)?>[\\s\\S]*?<\\/(?:item|entry)>/gi) || [];\n  for (const b of blocks) {\n    const title = unescapeHtml(pickTag(b, ['title']));\n    let link = unescapeHtml(pickTag(b, ['link']));\n    if (!link) {\n      const m = b.match(/<link[^>]*href=[\"']([^\"']+)[\"']/i);\n      if (m) link = m[1].trim();\n    }\n    const dateRaw = unescapeHtml(pickTag(b, ['pubDate', 'published', 'updated', 'dc:date']));\n    const content = unescapeHtml(pickTag(b, ['description', 'summary', 'content:encoded', 'content'])).slice(0, 1500);\n    if (title) out.push({ title, link, dateRaw, content });\n  }\n  return out;\n}\nfunction parseDate(s) {\n  if (!s) return null;\n  const str = String(s).trim();\n  const d1 = new Date(str);\n  if (!isNaN(d1.getTime())) return d1;\n  const m = str.match(/(\\d{4})-(\\d{2})-(\\d{2})[ T](\\d{2}):(\\d{2}):(\\d{2})/);\n  if (!m) return null;\n  let offMin = 8 * 60;\n  const o = str.match(/([+-])(\\d{2}):?(\\d{2})\\s*$/);\n  if (o) offMin = (o[1] === '-' ? -1 : 1) * ((+o[2]) * 60 + (+o[3]));\n  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) - offMin * 60000);\n}\nfunction normKey(t) {\n  return String(t || '').toLowerCase().replace(/[\\s\\u3000]+/g, '').replace(/[|｜\\-—:：,，.。!！?？'\"“”‘’()（）\\[\\]【】]/g, '');\n}\nfunction getXml(item) {\n  const j = item && item.json ? item.json : {};\n  if (typeof j === 'string') return j;\n  if (typeof j.data === 'string') return j.data;\n  if (typeof j.body === 'string') return j.body;\n  for (const k of Object.keys(j)) {\n    if (typeof j[k] === 'string' && j[k].length > 200) return j[k];\n  }\n  return '';\n}\n\nconst now = Date.now();\nconst stat = [];\nconst all = [];\nconst srcs = $('源清单').all();\nconst resps = $input.all();\nfor (let i = 0; i < resps.length; i++) {\n  const meta = (srcs[i] && srcs[i].json) || {};\n  if (!meta.url) continue;\n  const xml = getXml(resps[i]);\n  const raw = parseFeed(xml);\n  let list = [];\n  for (const r of raw) {\n    const d = parseDate(r.dateRaw);\n    if (!d) continue;\n    const ts = d.getTime();\n    if (now - ts > WINDOW_MS || ts - now > 6 * 3600 * 1000) continue;\n    list.push({ title: r.title.trim(), url: r.link || '', content: r.content, ts, source: meta.name, section: meta.section });\n  }\n  list.sort((a, b) => b.ts - a.ts);\n  const kept = list.slice(0, PER_SOURCE_CAP);\n  stat.push({ source: meta.name, section: meta.section, fetched: raw.length, inWindow: list.length, kept: kept.length });\n  for (const k of kept) all.push(k);\n}\n\n// 全局去重：标题归一化完全一致视为重复\nconst seen = new Set();\nconst dedup = [];\nfor (const n of all) {\n  const k = normKey(n.title);\n  if (!k || seen.has(k)) continue;\n  seen.add(k);\n  dedup.push(n);\n}\n\n// 板块内按源轮询，保证各源均衡\nfunction roundRobin(arr, cap) {\n  const bySource = new Map();\n  for (const n of arr) {\n    if (!bySource.has(n.source)) bySource.set(n.source, []);\n    bySource.get(n.source).push(n);\n  }\n  for (const v of bySource.values()) v.sort((a, b) => b.ts - a.ts);\n  const srcs = Array.from(bySource.keys());\n  const out = [];\n  while (out.length < cap) {\n    let added = false;\n    for (const s of srcs) {\n      const q = bySource.get(s);\n      if (!q || q.length === 0) continue;\n      out.push(q.shift());\n      added = true;\n      if (out.length >= cap) break;\n    }\n    if (!added) break;\n  }\n  return out;\n}\n\nlet idx = 0;\nconst flat = [];\nfor (const sec of SECTION_ORDER) {\n  const bucket = dedup.filter((n) => n.section === sec);\n  const picked = roundRobin(bucket, SECTION_CAP[sec] || 12);\n  for (const p of picked) { idx += 1; p.idx = idx; p.section = sec; flat.push(p); }\n}\n\n// ——— 纯采集模式：不做 AI 分析，直接输出扁平条目 ———\n// brief 取 RSS 正文前 120 字作为摘要\nconst out = [];\nfor (const c of flat) {\n  const body = String(c.content || '').replace(/\\s+/g, ' ').trim();\n  const brief = body.length > 120 ? body.slice(0, 120) + '…' : body;\n  out.push({ json: {\n    title: c.title,\n    source: c.source,\n    section: c.section,\n    subcategory: c.section,\n    brand: '',\n    model: '',\n    brief: brief,\n    summary: brief,\n    problem: '',\n    solution: '',\n    keywords: '',\n    url: c.url || '',\n    ts: c.ts\n  }});\n}\nif (out.length === 0) {\n  return [{ json: { empty: true, stat: stat } }];\n}\nout[0].json.stat = stat;\nreturn out;\n"
+      },
+      "id": "31f9b9de-6428-4509-bc41-a5a70a234390",
+      "name": "清洗与配额",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// 生成批量 INSERT（按 url 去重，空 url 退回按 title 去重）\nconst items = $input.all().filter((i) => i.json && i.json.title);\nif (items.length === 0) return [];\nconst esc = (s) => (s == null ? '' : String(s)).replace(/'/g, \"''\");\nconst rows = [];\nfor (const item of items) {\n  const n = item.json;\n  const cat = n.subcategory || n.section || '';\n  rows.push(`('${esc(n.title)}','${esc(n.source)}','${esc(cat)}','${esc(n.brand)}','${esc(n.model)}','${esc(n.summary)}','${esc(n.problem)}','${esc(n.solution)}','${esc(n.keywords)}','${esc(n.url)}','${esc(n.section)}','${esc(cat)}','${esc(n.brief)}')`);\n}\nconst sql = `INSERT INTO hardware_news (title,source,category,brand,model,summary,problem,solution,keywords,url,section,subcategory,brief)\nSELECT * FROM (VALUES\n${rows.join(',\\n')}\n) AS v(title,source,category,brand,model,summary,problem,solution,keywords,url,section,subcategory,brief)\nWHERE NOT EXISTS (\n  SELECT 1 FROM hardware_news h\n  WHERE (v.url <> '' AND h.url = v.url) OR (v.url = '' AND h.title = v.title)\n)`;\nreturn [{ json: { sql, count: rows.length } }];\n"
+      },
+      "id": "268a1cfe-1c5c-4c19-a4c5-854e4e8e28d0",
+      "name": "生成SQL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1060,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "={{ $json.sql }}",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "BWYymFuV7ptE4R2h",
+          "name": "hardware-ai Postgres"
+        }
+      },
+      "id": "5a2ee347-2a47-4cd1-9f31-94e1028e4304",
+      "name": "写入数据库",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [
+        1280,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "定时触发": {
+      "main": [
+        [
+          {
+            "node": "源清单",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "源清单": {
+      "main": [
+        [
+          {
+            "node": "抓取RSS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "抓取RSS": {
+      "main": [
+        [
+          {
+            "node": "清洗与配额",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "清洗与配额": {
+      "main": [
+        [
+          {
+            "node": "生成SQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "生成SQL": {
+      "main": [
+        [
+          {
+            "node": "写入数据库",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": {
+    "node:定时触发": {
+      "recurrenceRules": [
+        12
+      ],
+      "recurrenceRuleSignatures": [
+        "hours:12"
+      ]
+    }
+  },
+  "meta": null,
+  "nodeGroups": [],
+  "pinData": null,
+  "versionId": "973d5c3a-7e50-4d9b-9814-fb477b759ea0",
+  "activeVersionId": "973d5c3a-7e50-4d9b-9814-fb477b759ea0",
+  "versionCounter": 22,
+  "triggerCount": 1,
+  "sourceWorkflowId": null,
+  "tags": [],
+  "shared": [
+    {
+      "updatedAt": "2026-07-31T07:31:30.432Z",
+      "createdAt": "2026-07-31T07:31:30.432Z",
+      "role": "workflow:owner",
+      "workflowId": "51jwZVsXRG02E84z",
+      "projectId": "Bd7ipjWWcG93kLdn",
+      "project": {
+        "updatedAt": "2026-07-31T07:06:50.646Z",
+        "createdAt": "2026-07-31T07:04:11.496Z",
+        "id": "Bd7ipjWWcG93kLdn",
+        "name": "伟 熊 <brave570@qq.com>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "50566e07-4b86-46df-aea1-75a27996132d"
+      }
+    }
+  ],
+  "versionMetadata": {
+    "name": null,
+    "description": null
+  }
+}
