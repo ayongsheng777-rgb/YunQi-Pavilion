@@ -1003,6 +1003,76 @@ const scrollToVpsSettings = () => {
 
 watch(activeTab, (tab) => { if (tab === "lucky-stun") { loadLxMusic(); loadVpsNodes(); } });
 
+// 飞书机器人配置（日报直推，换机器人改这里）
+const feishuEnabled = ref(false);
+const feishuAppId = ref("");
+const feishuAppSecret = ref("");
+const feishuHasSecret = ref(false);
+const feishuReceiveId = ref("");
+const feishuSaving = ref(false);
+const feishuTesting = ref(false);
+
+const loadFeishuConfig = async () => {
+  try {
+    const res = await fetch("/api/itdaily/feishu-config", { headers: store.getHeaders() });
+    if (res.ok) {
+      const data = await res.json();
+      feishuEnabled.value = Boolean(data?.enabled);
+      feishuAppId.value = String(data?.appId || "");
+      feishuReceiveId.value = String(data?.receiveId || "");
+      feishuHasSecret.value = Boolean(data?.hasSecret);
+      feishuAppSecret.value = "";
+    }
+  } catch (e) {
+    console.error("加载飞书配置失败", e);
+  }
+};
+
+const feishuPayload = () => ({
+  enabled: feishuEnabled.value,
+  appId: feishuAppId.value.trim(),
+  appSecret: feishuAppSecret.value.trim(),
+  receiveId: feishuReceiveId.value.trim(),
+});
+
+const saveFeishuConfig = async () => {
+  feishuSaving.value = true;
+  try {
+    const res = await fetch("/api/itdaily/feishu-config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...store.getHeaders() },
+      body: JSON.stringify(feishuPayload()),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error || "保存失败");
+    feishuHasSecret.value = Boolean(data?.hasSecret);
+    feishuAppSecret.value = "";
+    alert("飞书机器人配置已保存");
+  } catch (e) {
+    alert(e instanceof Error ? e.message : "保存失败，请重试");
+  } finally {
+    feishuSaving.value = false;
+  }
+};
+
+const testFeishuSend = async () => {
+  feishuTesting.value = true;
+  try {
+    const res = await fetch("/api/itdaily/feishu-config/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...store.getHeaders() },
+      body: JSON.stringify(feishuPayload()),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error || "发送失败");
+    alert("测试卡片已发出，去飞书看看收到没有");
+  } catch (e) {
+    alert(e instanceof Error ? e.message : "发送失败，请重试");
+  } finally {
+    feishuTesting.value = false;
+  }
+};
+
 const loadYunqiToken = async () => {
   tokenLoading.value = true;
   try {
@@ -1266,6 +1336,7 @@ const revokeDevice = async (device: TrustedDevice) => {
 const loadYunqiSecurity = () => {
   restoreOtpBound();
   void loadYunqiToken();
+  void loadFeishuConfig();
   void loadAiConfig();
   void loadTrustedDevices();
 };
@@ -4866,6 +4937,26 @@ document.querySelector('.card-item').addEventListener('click', () => {
                 </div>
                 <p class="text-xs text-green-600 mt-2">✅ n8n 已在云栖阁同一项目组内运行（OESP），工作流已配好推送节点，每天自动同步</p>
                 <p class="text-xs text-gray-400 mt-1">注：上面显示的是公网地址（给外部机器调用）；n8n 实际推送走项目内网 http://yunqi-pavilion:3000/openapi/v1/itdaily/push，容器直连不绕公网，已经是最快路径，不用改。</p>
+              </div>
+
+              <!-- 云栖阁：飞书机器人配置 -->
+              <div class="bg-gray-50 p-5 rounded-xl border border-gray-200 mb-6">
+                <h5 class="text-sm font-bold text-gray-900 mb-2">🤖 飞书机器人配置 <span class="text-xs font-normal text-gray-500">（IT&AI 日报推送到飞书，换机器人在这里改）</span></h5>
+                <p class="text-xs text-gray-500 mb-3">日报到达云栖阁后由云栖阁直接推飞书卡片。App ID / App Secret 在飞书开放平台的自建应用里看；接收人填你的 open_id（ou_ 开头）。填好后先点「发送测试」，收到卡片再打开开关并保存。</p>
+                <div class="space-y-2">
+                  <label class="flex items-center gap-2 text-sm text-gray-700">
+                    <input type="checkbox" v-model="feishuEnabled" class="w-4 h-4" />
+                    开启云栖阁直推飞书
+                  </label>
+                  <input v-model="feishuAppId" type="text" placeholder="App ID（cli_ 开头）" class="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white outline-none focus:border-gray-900" />
+                  <input v-model="feishuAppSecret" type="password" :placeholder="feishuHasSecret ? 'App Secret（已保存，留空不改）' : 'App Secret'" class="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white outline-none focus:border-gray-900" />
+                  <input v-model="feishuReceiveId" type="text" placeholder="接收人 open_id（ou_ 开头）" class="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white outline-none focus:border-gray-900" />
+                  <div class="flex gap-2">
+                    <button @click="saveFeishuConfig" :disabled="feishuSaving" class="flex-1 bg-gray-900 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-gray-800 transition-colors disabled:opacity-50">{{ feishuSaving ? "保存中…" : "保存配置" }}</button>
+                    <button @click="testFeishuSend" :disabled="feishuTesting" class="flex-1 bg-white border border-gray-300 text-gray-900 px-4 py-2 rounded-lg text-sm font-bold hover:bg-gray-50 transition-colors disabled:opacity-50">{{ feishuTesting ? "发送中…" : "发送测试" }}</button>
+                  </div>
+                  <p class="text-xs text-gray-400">注：开关打开后，n8n 工作流里的飞书节点要移除，否则日报会推两遍——填好并测试通过后告诉 Muse 一声，由 Muse 移除。</p>
+                </div>
               </div>
 
               <!-- 云栖阁：AI 聊天模型设置 -->

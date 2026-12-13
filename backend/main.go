@@ -424,6 +424,9 @@ func main() {
 	itdaily.Use(middleware.AuthMiddleware())
 	{
 		itdaily.GET("/latest", yunqi.ITDailyLatest)
+		itdaily.GET("/feishu-config", yunqi.FeishuGetConfig)
+		itdaily.POST("/feishu-config", yunqi.FeishuSaveConfig)
+		itdaily.POST("/feishu-config/test", yunqi.FeishuTestSend)
 	}
 
 	// 模块 1c：音乐（LX Music 集成，代理同项目的 music-engine 服务 + 下载到 NAS）

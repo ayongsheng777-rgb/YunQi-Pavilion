@@ -39,6 +39,7 @@ func ITDailyPush(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存日报失败"})
 		return
 	}
+	go PushITDailyToFeishu(payload)
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
