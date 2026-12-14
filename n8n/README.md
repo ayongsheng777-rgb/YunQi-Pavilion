@@ -15,22 +15,23 @@ n8n 与新闻数据库和云栖阁跑在同一个 compose 项目里，附加服�
 | 文件 | 作用 | 触发 |
 | --- | --- | --- |
 | `workflow-01-news-collect.json` | 抓 RSS 新闻入库（hw-postgres 的 hardware_news 表） | 每天北京时间 00:00 / 12:00 |
-| `workflow-02-it-daily.json` | 读近 24 小时新闻渲染日报，推云栖阁 + 飞书卡片 | 每天北京时间 19:00 |
+| `workflow-02-it-daily.json` | 读近 24 小时新闻渲染日报，推云栖阁（飞书卡片由云栖阁直推，见下） | 每天北京时间 19:00 |
 
-导入前需在 n8n 里建好两个凭据并在节点上重新选择：
+导入前需在 n8n 里建好凭据并在节点上重新选择：
 
 - Postgres 凭据（hw-postgres，库 hardware_ai）
-- 飞书应用凭据（httpCustomAuth，获取 tenant_access_token 用）
+
+飞书推送不在工作流里：日报到达云栖阁后，由云栖阁按设置页「飞书机器人配置」
+（App ID / App Secret / 接收人 open_id 或会话 ID）直接推卡片，换机器人改设置即可。
 
 工作流文件里需替换的占位符：
 
 - `Bearer <YUNQI_API_TOKEN>`：云栖阁 OpenAPI Token（`data/yunqi/api_token.txt`）
-- `ou_<FEISHU_RECEIVE_OPEN_ID>`：飞书接收人 open_id（在「飞书推送日报」代码节点里）
 
 ## 节点顺序（重要）
 
-Workflow-02 的顺序是：解析日报 → 推云栖阁 → 获取飞书 Token → 飞书推送日报，
-且飞书两个节点设为「失败继续」。这样飞书接口出问题时，云栖阁照样能收到日报。
+Workflow-02 的顺序是：解析日报 → 推云栖阁。飞书推送由云栖阁在收到日报后
+异步完成，飞书接口出问题不影响云栖阁收到日报。
 
 ## 网络要求
 

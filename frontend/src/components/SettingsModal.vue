@@ -4942,7 +4942,7 @@ document.querySelector('.card-item').addEventListener('click', () => {
               <!-- 云栖阁：飞书机器人配置 -->
               <div class="bg-gray-50 p-5 rounded-xl border border-gray-200 mb-6">
                 <h5 class="text-sm font-bold text-gray-900 mb-2">🤖 飞书机器人配置 <span class="text-xs font-normal text-gray-500">（IT&AI 日报推送到飞书，换机器人在这里改）</span></h5>
-                <p class="text-xs text-gray-500 mb-3">日报到达云栖阁后由云栖阁直接推飞书卡片。App ID / App Secret 在飞书开放平台的自建应用里看；接收人填你的 open_id（ou_ 开头）。填好后先点「发送测试」，收到卡片再打开开关并保存。</p>
+                <p class="text-xs text-gray-500 mb-3">日报到达云栖阁后由云栖阁直接推飞书卡片。App ID / App Secret 在飞书开放平台的自建应用里看；接收人填你的 open_id（ou_ 开头）或会话 ID（oc_ 开头）。填好后先点「发送测试」，收到卡片再打开开关并保存。</p>
                 <div class="space-y-2">
                   <label class="flex items-center gap-2 text-sm text-gray-700">
                     <input type="checkbox" v-model="feishuEnabled" class="w-4 h-4" />
@@ -4950,7 +4950,7 @@ document.querySelector('.card-item').addEventListener('click', () => {
                   </label>
                   <input v-model="feishuAppId" type="text" placeholder="App ID（cli_ 开头）" class="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white outline-none focus:border-gray-900" />
                   <input v-model="feishuAppSecret" type="password" :placeholder="feishuHasSecret ? 'App Secret（已保存，留空不改）' : 'App Secret'" class="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white outline-none focus:border-gray-900" />
-                  <input v-model="feishuReceiveId" type="text" placeholder="接收人 open_id（ou_ 开头）" class="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white outline-none focus:border-gray-900" />
+                  <input v-model="feishuReceiveId" type="text" placeholder="接收人 open_id（ou_ 开头）或会话 ID（oc_ 开头）" class="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white outline-none focus:border-gray-900" />
                   <div class="flex gap-2">
                     <button @click="saveFeishuConfig" :disabled="feishuSaving" class="flex-1 bg-gray-900 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-gray-800 transition-colors disabled:opacity-50">{{ feishuSaving ? "保存中…" : "保存配置" }}</button>
                     <button @click="testFeishuSend" :disabled="feishuTesting" class="flex-1 bg-white border border-gray-300 text-gray-900 px-4 py-2 rounded-lg text-sm font-bold hover:bg-gray-50 transition-colors disabled:opacity-50">{{ feishuTesting ? "发送中…" : "发送测试" }}</button>

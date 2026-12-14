@@ -178,8 +178,12 @@ func feishuSendCards(cfg feishuConfig, cards []map[string]interface{}) error {
 			"msg_type":   "interactive",
 			"content":    string(content),
 		})
+		receiveIDType := "open_id"
+		if strings.HasPrefix(cfg.ReceiveID, "oc_") {
+			receiveIDType = "chat_id"
+		}
 		req, err := http.NewRequest(http.MethodPost,
-			"https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=open_id",
+			"https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type="+receiveIDType,
 			bytes.NewReader(payload))
 		if err != nil {
 			return err

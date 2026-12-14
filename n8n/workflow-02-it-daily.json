@@ -77,47 +77,6 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpCustomAuth",
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ {} }}",
-        "options": {}
-      },
-      "id": "424dc989-4570-4117-a20b-c41975822934",
-      "name": "获取飞书Token",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        1072,
-        304
-      ],
-      "credentials": {
-        "httpCustomAuth": {
-          "id": "FslAppCred000001",
-          "name": "Feishu App"
-        }
-      },
-      "onError": "continueRegularOutput"
-    },
-    {
-      "parameters": {
-        "jsCode": "// 渲染飞书卡片：1 条概览卡 + 每个板块 1 条（超限自动分片）\nfunction linkTitle(title, url) {\n  const t = String(title || '').replace(/[\\[\\]]/g, '').trim();\n  if (!url) return t;\n  return '[' + t + '](' + url + ')';\n}\nfunction byteLen(s) { return Buffer.byteLength(s, 'utf8'); }\nconst MAX_BYTES = 24000;\nconst SECTION_META = {\n  '游娱': { emoji: '\\uD83C\\uDFAE', tpl: 'carmine' },\n  '硬件': { emoji: '\\uD83D\\uDDA5\\uFE0F', tpl: 'blue' },\n  '软件': { emoji: '\\uD83D\\uDCBB', tpl: 'turquoise' },\n  '行业': { emoji: '\\uD83C\\uDFED', tpl: 'orange' },\n  'AI':   { emoji: '\\uD83E\\uDD16', tpl: 'purple' }\n};\nconst RECEIVE_ID = 'ou_<FEISHU_RECEIVE_OPEN_ID>';\n\nfunction buildOverviewCard(j) {\n  const elements = [];\n  const dist = (j.sections || []).map((s) => s.name + ' ' + s.items.length).join(' · ');\n  elements.push({ tag: 'div', text: { tag: 'lark_md', content: '**今日 ' + j.count + ' 条**\\n' + dist } });\n  if (j.trend) {\n    elements.push({ tag: 'hr' });\n    elements.push({ tag: 'div', text: { tag: 'lark_md', content: '**\\uD83D\\uDCC8 今日概览**\\n' + j.trend } });\n  }\n  if (j.bugs && j.bugs.length > 0) {\n    elements.push({ tag: 'hr' });\n    let bm = '**\\uD83D\\uDC1B 今日 Bug / 故障速报**\\n';\n    j.bugs.forEach((b, k) => {\n      bm += '\\n**' + (k + 1) + '. ' + linkTitle(b.title, b.url) + '**';\n      if (b.problem) bm += '\\n问题：' + b.problem;\n      if (b.solution) bm += '\\n解决：' + b.solution;\n    });\n    elements.push({ tag: 'div', text: { tag: 'lark_md', content: bm } });\n  }\n  return {\n    config: { wide_screen_mode: true },\n    header: { template: 'indigo', title: { tag: 'plain_text', content: '\\uD83D\\uDCF0 IT&AI日报 · ' + j.reportDate } },\n    elements: elements\n  };\n}\n\nfunction buildSectionCard(name, items, startNo, partSuffix) {\n  const meta = SECTION_META[name] || { emoji: '\\uD83D\\uDCCC', tpl: 'grey' };\n  let md = '';\n  items.forEach((h, k) => {\n    md += (k > 0 ? '\\n' : '') + '**' + (startNo + k) + '. ' + linkTitle(h.title, h.url) + '**';\n    if (h.brief) md += '\\n简要：' + h.brief;\n    if (h.impact) md += '\\n影响：' + h.impact;\n    if (h.advice) md += '\\n建议：' + h.advice;\n  });\n  return {\n    config: { wide_screen_mode: true },\n    header: { template: meta.tpl, title: { tag: 'plain_text', content: meta.emoji + ' ' + name + ' · ' + items.length + ' 条' + (partSuffix || '') } },\n    elements: [{ tag: 'div', text: { tag: 'lark_md', content: md } }]\n  };\n}\n\nfunction chunkSection(name, items) {\n  const chunks = [];\n  let cur = [];\n  for (const it of items) {\n    const trial = cur.concat([it]);\n    if (cur.length > 0 && byteLen(JSON.stringify(buildSectionCard(name, trial, 1, ''))) > MAX_BYTES) {\n      chunks.push(cur); cur = [it];\n    } else { cur = trial; }\n  }\n  if (cur.length > 0) chunks.push(cur);\n  return chunks;\n}\n\nconst pushMsg = async (tok, card) => this.helpers.httpRequest({\n  method: 'POST',\n  url: 'https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=open_id',\n  headers: { 'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json; charset=utf-8' },\n  body: { receive_id: RECEIVE_ID, msg_type: 'interactive', content: JSON.stringify(card) },\n  json: true\n});\n\nfunction errDetail(e) {\n  let detail = e.message;\n  try {\n    const b = e.response && e.response.body;\n    if (b) detail += ' | ' + (typeof b === 'string' ? b : JSON.stringify(b));\n    else if (e.data) detail += ' | ' + JSON.stringify(e.data);\n    else if (e.response && e.response.data) detail += ' | ' + JSON.stringify(e.response.data);\n  } catch (_) {}\n  return detail;\n}\n\nconst cards = $('解析日报').all();\nconst tokens = $input.all();\nconst results = [];\nfor (let i = 0; i < cards.length; i++) {\n  const j = cards[i].json || {};\n  const tok = (tokens[i] && tokens[i].json && tokens[i].json.tenant_access_token) || '';\n  const reportDate = j.reportDate || '';\n  const count = j.count || 0;\n  if (!tok) { results.push({ json: { pushed: false, error: '未获取到飞书token', reportDate, count } }); continue; }\n\n  const jobs = [];\n  jobs.push({ kind: 'overview', card: buildOverviewCard(j) });\n  if (count === 0 || (j.sections || []).length === 0) {\n    jobs.length = 0;\n    jobs.push({ kind: 'overview', card: buildOverviewCard({ reportDate: reportDate, count: 0, sections: [], trend: '', bugs: [] }) });\n  } else {\n    for (const sec of j.sections) {\n      const chunks = chunkSection(sec.name, sec.items);\n      chunks.forEach((chunk, ci) => {\n        const suffix = chunks.length > 1 ? ('（' + (ci + 1) + '/' + chunks.length + '）') : '';\n        jobs.push({ kind: sec.name, card: buildSectionCard(sec.name, chunk, 1, suffix) });\n      });\n    }\n  }\n\n  const sent = [];\n  let failed = null;\n  for (const job of jobs) {\n    try {\n      const r = await pushMsg(tok, job.card);\n      sent.push({ kind: job.kind, msgId: r.data ? r.data.message_id : '', bytes: byteLen(JSON.stringify(job.card)) });\n    } catch (e) { failed = job.kind + ': ' + errDetail(e); break; }\n  }\n  results.push({ json: {\n    pushed: failed === null, reportDate: reportDate, count: count,\n    messages: sent.length, detail: sent, error: failed || undefined\n  }});\n}\nreturn results;\n"
-      },
-      "id": "c022e5bd-6351-4092-a53a-b1d2505ecadc",
-      "name": "飞书推送日报",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [
-        1280,
-        304
-      ],
-      "onError": "continueRegularOutput"
-    },
-    {
-      "parameters": {
-        "method": "POST",
         "url": "http://yunqi-pavilion:3000/openapi/v1/itdaily/push",
         "sendHeaders": true,
         "headerParameters": {
@@ -191,27 +150,8 @@
         ]
       ]
     },
-    "获取飞书Token": {
-      "main": [
-        [
-          {
-            "node": "飞书推送日报",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
     "HTTP Request": {
-      "main": [
-        [
-          {
-            "node": "获取飞书Token",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
+      "main": []
     }
   },
   "settings": {
