@@ -103,6 +103,8 @@ docker compose up -d --build  # 更新代码后重新构建
 
 推荐使用原 FlatNas 项目的浏览器助手插件（flatnas-helper，功能比自带的收藏插件更完善），在云栖阁「设置 → 开放中心」里点「下载浏览器助手」获取。
 
+云栖阁自带的插件包为优化版 3.4（基于上游 FlatNas 专用助手 3.3）：上游版解除 iframe 限制的规则未限定发起方，会对所有网站的内嵌框改响应头，导致 Cloudflare 人机验证框弹不出来；3.4 版只在配置的 NAS 地址作为发起方时才解除限制，并永不修改 Cloudflare 认证框（challenges.cloudflare.com）的响应头。装了旧版的机器请更新到 3.4。
+
 ### 插件用的服务端接口（给二次开发看）
 
 插件用 token 鉴权：请求头 `Authorization: Bearer <token>`，或地址后面加 `?token=<token>`。
