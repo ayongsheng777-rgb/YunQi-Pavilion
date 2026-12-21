@@ -1,7 +1,7 @@
 # IT&AI 日报附加服务（与云栖阁同一 compose 项目运行）
 # 用法：把下面两个服务并入云栖阁的 docker-compose.yml，或作为单独文件与主 compose 一起启动：
 #   docker compose -f docker-compose.yml -f n8n/docker-compose.itdaily.yml up -d
-# 占位符需替换：<POSTGRES_PASSWORD>、<PROXY_USER>、<PROXY_PASSWORD_ENCODED>（密码含 @ 等特殊字符时需百分号编码）、<NAS_LAN_IP>
+# 占位符需替换：<POSTGRES_PASSWORD>、<PROXY_USER>、<PROXY_PASSWORD_ENCODED>（密码含 @ 等特殊字符时需百分号编码）；<NAS_LAN_IP> 只用于 WEBHOOK_URL
 services:
   hw-postgres:
     image: postgres:15-alpine
@@ -23,6 +23,8 @@ services:
   yunqi-n8n:
     image: n8nio/n8n:latest
     container_name: yunqi-n8n
+    extra_hosts:
+      - "host.docker.internal:host-gateway" # 容器内指宿主机，代理地址不随局域网IP变化失效
     restart: unless-stopped
     mem_limit: 1g
     ports:
@@ -33,13 +35,13 @@ services:
       - N8N_SECURE_COOKIE=false
       - WEBHOOK_URL=http://<NAS_LAN_IP>:5678/
       # 出站走 sing-box 代理：飞书接口直连路由不可靠时靠代理出口（2026-12-13 故障修复）
-      - HTTP_PROXY=http://<PROXY_USER>:<PROXY_PASSWORD_ENCODED>@<NAS_LAN_IP>:7890
-      - HTTPS_PROXY=http://<PROXY_USER>:<PROXY_PASSWORD_ENCODED>@<NAS_LAN_IP>:7890
-      - http_proxy=http://<PROXY_USER>:<PROXY_PASSWORD_ENCODED>@<NAS_LAN_IP>:7890
-      - https_proxy=http://<PROXY_USER>:<PROXY_PASSWORD_ENCODED>@<NAS_LAN_IP>:7890
+      - HTTP_PROXY=http://<PROXY_USER>:<PROXY_PASSWORD_ENCODED>@host.docker.internal:7890
+      - HTTPS_PROXY=http://<PROXY_USER>:<PROXY_PASSWORD_ENCODED>@host.docker.internal:7890
+      - http_proxy=http://<PROXY_USER>:<PROXY_PASSWORD_ENCODED>@host.docker.internal:7890
+      - https_proxy=http://<PROXY_USER>:<PROXY_PASSWORD_ENCODED>@host.docker.internal:7890
       # 本地与容器间流量不走代理；注意不要把 open.feishu.cn 放进 NO_PROXY
-      - NO_PROXY=localhost,127.0.0.1,<NAS_LAN_IP>,hw-postgres,yunqi-pavilion
-      - no_proxy=localhost,127.0.0.1,<NAS_LAN_IP>,hw-postgres,yunqi-pavilion
+      - NO_PROXY=localhost,127.0.0.1,host.docker.internal,hw-postgres,yunqi-pavilion
+      - no_proxy=localhost,127.0.0.1,host.docker.internal,hw-postgres,yunqi-pavilion
     volumes:
       - ./n8n-data:/home/node/.n8n
     depends_on:

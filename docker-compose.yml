@@ -8,6 +8,8 @@ services:
         GOPROXY: https://goproxy.cn,direct
         NPM_REGISTRY: https://registry.npmmirror.com
     container_name: yunqi-pavilion
+    extra_hosts:
+      - "host.docker.internal:host-gateway" # 容器内指宿主机（代理在宿主机上时用它，不要写局域网IP，地址变了会断）
     restart: unless-stopped
     ports:
       - "23000:3000"
@@ -30,12 +32,14 @@ services:
       context: ./music-engine
       dockerfile: Dockerfile
     container_name: music-engine
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
     mem_limit: 512m
     environment:
       - PORT=23400
       - NODE_USE_ENV_PROXY=0
-      - PROXY_HOST=192.168.57.228
+      - PROXY_HOST=host.docker.internal # sing-box 代理跑在宿主机上；容器内 127.0.0.1 是容器自己，不要写 localhost 或局域网IP
       - PROXY_PORT=7890
       - PROXY_USER=${PROXY_USER:-}
       - PROXY_PASS=${PROXY_PASS:-}

@@ -37,6 +37,13 @@ Workflow-02 的顺序是：解析日报 → 推云栖阁。飞书推送由云栖
 
 - n8n 容器出站走 sing-box 代理（compose 里已配 HTTP(S)_PROXY 环境变量），
   本地与容器间流量在 NO_PROXY 里直连；不要把 `open.feishu.cn` 放进 NO_PROXY。
+- 代理地址写 `host.docker.internal`（compose 里给容器加
+  `extra_hosts: ["host.docker.internal:host-gateway"]`），不要写宿主机的
+  局域网 IP：容器内 `127.0.0.1` 是容器自己，局域网 IP 一变（换网卡、
+  重启后地址变化）代理链路就断。2026-12-18 至 12-20 飞书卡片连推三天
+  失败，根因就是云栖阁里存的代理地址是已失效的旧局域网 IP；同理云栖阁
+  后端（飞书直推、AI、VPS 监控）与音乐引擎的代理地址也统一写
+  `host.docker.internal`（2026-12-21 已全部切换并实测飞书测试卡成功）。
 - sing-box 路由需加一条规则让飞书域名走代理出口，否则会被 geosite-cn 规则
   送回直连（直连路由曾挂死，导致日报连续两天没推到云栖阁，2026-12-13 修复）：
 

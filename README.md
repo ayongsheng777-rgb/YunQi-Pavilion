@@ -86,7 +86,7 @@ docker compose up -d --build  # 更新代码后重新构建
 
 ### IT&AI 日报
 1. 首页把"IT&AI 日报"小组件加到页面上，每天 19:00 后显示当天日报
-2. 日报由 n8n 工作流生成（采集 RSS → 入库 → 渲染 → 推云栖阁和飞书），部署和工作流文件见 [`n8n/README.md`](n8n/README.md)
+2. 日报由 n8n 工作流生成（采集 RSS → 入库 → 渲染 → 推云栖阁），飞书卡片由云栖阁收到日报后直推（机器人参数在"设置 → IT&AI 日报"下方"飞书机器人配置"里填，可发测试卡验证），部署和工作流文件见 [`n8n/README.md`](n8n/README.md)
 3. 不装 n8n 也不影响其他功能，日报组件只是没数据
 
 ### 登录二次验证（OTP）
@@ -126,7 +126,11 @@ docker compose up -d --build  # 更新代码后重新构建
 
 在 Claude / Cursor 里配 MCP 时，URL 填上面地址，Header 加上 Authorization 即可。
 
-## 当前版本状态（2026-12-13）
+## 当前版本状态（2026-12-21）
+
+- 代理地址统一改 `host.docker.internal`：云栖阁、音乐引擎、n8n 三个容器加 `extra_hosts: host-gateway`，飞书直推/AI/VPS 监控/音乐/n8n 的代理地址不再写宿主机局域网 IP。起因是宿主机地址变化后旧 IP 失效，飞书卡片连推三天失败（日报本身三期都正常到达）；切换后飞书测试卡实测成功（2026-12-21）
+- 浏览器助手优化版 3.4 远程电脑实测通过，源码入仓 `browser-helper/`（图标二进制未入库，云栖阁下载包为完整 3.4）；设置页下载已换 3.4（2026-12-17）
+- 飞书机器人配置进设置页：日报到达云栖阁后由后端直推卡片（`backend/yunqi/feishu.go`，配置 `data/yunqi/feishu.json`），接收人支持 open_id（ou_）与会话 ID（oc_）自动识别；n8n 工作流不再带飞书节点（2026-12-13）
 
 - 上游 FlatNas v2.0.0 挑件升级：移植端口扫描、Lucky 导入、图标缓存清理、图标发现（智能匹配新增一路网站图标抓取）；按需求**移除 Docker 网页控制**（后端接口、前端组件与设置、部署的 docker.sock 挂载全删，仓库内旧 docker.go/DockerWidget.vue 文件已无引用、待手动删除）（2026-12-13）
 - IT&AI 日报修复并同步仓库：工作流改先推云栖阁、飞书失败继续，n8n 容器配代理、飞书域名走代理出口；工作流导出与部署配置进 `n8n/` 目录（2026-12-13）
@@ -150,7 +154,7 @@ docker compose up -d --build  # 更新代码后重新构建
 
 - Go module 名仍为 `flatnasgo-backend`（沿用 FlatNas，避免改名风险）；新增后端代码在 `backend/yunqi/`（checkin.go / openapi.go / mcp.go / ai.go / otp.go / music.go / itdaily.go / vps.go / yunqi.go），路由在 `backend/main.go` 注册
 - 图标库后端在 `backend/handlers/icons.go`：多图标源合并去重（24 小时缓存）、公开接口 `GET /openapi/icons`（搜索分页）与 `GET /openapi/icons/img`（按名取图、代理取图加磁盘缓存）；前端智能匹配规则在 `frontend/src/composables/useSmartIconMatch.ts`，图标库入口在 `frontend/src/components/EditModal.vue`
-- IT&AI 日报：后端 `backend/yunqi/itdaily.go` 只接收（`POST /openapi/v1/itdaily/push`）和展示（`GET /api/itdaily/latest`），生成靠 `n8n/` 目录里的两条工作流 + hw-postgres；节点顺序与网络要求见 `n8n/README.md`
+- IT&AI 日报：后端 `backend/yunqi/itdaily.go` 只接收（`POST /openapi/v1/itdaily/push`）和展示（`GET /api/itdaily/latest`），生成靠 `n8n/` 目录里的两条工作流 + hw-postgres；飞书直推在 `backend/yunqi/feishu.go`（配置 `data/yunqi/feishu.json`，接口 `/api/itdaily/feishu-config` 与 `/test`）；节点顺序与网络要求见 `n8n/README.md`。容器访问宿主机上的代理统一用 `host.docker.internal`（compose `extra_hosts: host-gateway`），不要写局域网 IP
 - 云栖阁数据文件：`server/data/yunqi/`（checkin.json、checkin_records.json、devices.json、otp.json、ai.json、api_token.txt）；主数据整包保存走 `backend/handlers/data.go`（含防空与自动备份逻辑）
 - 音乐引擎在 `music-engine/`（Node 服务，LX 音源脚本运行环境）；前端播放器状态在 `frontend/src/stores/musicPlayer.ts`，点歌台在 `frontend/src/components/MusicPanel.vue`
 - 接口总表见后端报告；前端构建用 `npm run build-only`（vite），`npm run build` 里的 type-check 在基线即有 1 处既有报错（`src/stores/save.ts:254`），与本次改动无关
