@@ -155,7 +155,7 @@ const versionOptions = computed<VersionOption[]>(() => {
   historyVersions.value.forEach((v) => {
     options.push({
       id: v.id,
-      label: extractPreviewLabel(v.content),
+      label: `历史·${extractPreviewLabel(v.content)}`,
       kind: "history",
       version: v,
     });
@@ -189,6 +189,11 @@ const handleCommand = (cmd: string, val?: string) => {
 
 const syncLocalFromEditorIfRich = () => {
   if (mode.value !== "rich") return;
+  // 编辑器没聚焦时，localData 才是准的：删除/切换条目是程序改值，
+  // 编辑器 DOM 还没来得及刷新，这时把 DOM 读回来会把刚删掉/切走的旧内容
+  // 重新塞回 localData，删除就删不掉、还会盖掉第一条。只有用户正在
+  // 编辑器里打字（聚焦中）时，DOM 才是最新内容。
+  if (!isEditing.value) return;
   const root = (editorRef.value as unknown as { editorRef?: HTMLDivElement | null })?.editorRef;
   if (!root) return;
   const html = root.innerHTML || "";
@@ -973,7 +978,12 @@ const selectMemoItem = async (id: string) => {
   setTimeout(() => { suppressAutoSave = false; }, 0);
 };
 const deleteMemoItem = async (id: string) => {
+  const deleted = memoItems.value.find((it) => it.id === id);
   memoItems.value = memoItems.value.filter((it) => it.id !== id);
+  // 同内容的服务器历史一并清掉，否则删完下拉里还留着这条，看起来像没删掉。
+  if (deleted?.content) {
+    serverHistory.value = serverHistory.value.filter((h) => h.content !== deleted.content);
+  }
   if (memoItems.value.length === 0) {
     const now = Date.now();
     memoItems.value = [{
@@ -981,15 +991,19 @@ const deleteMemoItem = async (id: string) => {
       created_at: now, updated_at: now,
     }];
   }
-  const next = memoItems.value[0];
-  selectedItemId.value = next.id;
-  suppressAutoSave = true;
-  localData.value = next.content;
-  mode.value = next.mode;
-  lastConfirmedContent = next.content;
-  lastConfirmedMode = next.mode;
-  setTimeout(() => { suppressAutoSave = false; }, 0);
-  saveToServer(true);
+  // 删的不是当前正在看的这条，就别把视图跳走；删的是当前条才切到第一条。
+  if (selectedItemId.value === id || !memoItems.value.some((it) => it.id === selectedItemId.value)) {
+    const next = memoItems.value[0];
+    selectedItemId.value = next.id;
+    suppressAutoSave = true;
+    localData.value = next.content;
+    mode.value = next.mode;
+    lastConfirmedContent = next.content;
+    lastConfirmedMode = next.mode;
+    setTimeout(() => { suppressAutoSave = false; }, 0);
+  }
+  await saveToServer(true);
+  await refreshVersions();
 };
 
 const openVersionMenu = async () => {
@@ -1018,11 +1032,25 @@ const createNewMemo = async () => {
 };
 
 const applyVersion = async (version: MemoVersion) => {
-  // 历史版本恢复到当前选中条：改的是这条的内容，清单和服务器历史一起存回去。
-  localData.value = version.content;
-  mode.value = version.mode;
+  // 历史版本恢复成一条新备忘，不覆盖当前条：覆盖式恢复会让服务器把被盖掉的
+  // 内容又快照进历史，下拉里几条内容来回循环、越看越乱。
+  const now = Date.now();
+  const item: MemoItem = {
+    id: `item-${now}-${Math.random().toString(36).slice(2, 6)}`,
+    title: deriveTitle(version.content), content: version.content,
+    mode: version.mode, created_at: now, updated_at: now,
+  };
+  memoItems.value = [...memoItems.value, item];
+  selectedItemId.value = item.id;
+  suppressAutoSave = true;
+  localData.value = item.content;
+  mode.value = item.mode;
+  lastConfirmedContent = item.content;
+  lastConfirmedMode = item.mode;
+  setTimeout(() => { suppressAutoSave = false; }, 0);
   await saveToIndexedDB();
-  saveToServer(true);
+  await saveToServer(true);
+  await refreshVersions();
 };
 
 const selectVersionOption = async (option: VersionOption, index: number) => {
