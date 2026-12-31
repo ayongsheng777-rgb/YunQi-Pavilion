@@ -152,7 +152,11 @@ const versionOptions = computed<VersionOption[]>(() => {
   filteredItems.value.forEach((it) => {
     options.push({ id: it.id, label: it.title, kind: "item" });
   });
+  const seenHistory = new Set<string>();
   historyVersions.value.forEach((v) => {
+    // 同内容的历史只留最新一条，下拉不被重复版本刷屏。
+    if (seenHistory.has(v.content)) return;
+    seenHistory.add(v.content);
     options.push({
       id: v.id,
       label: `历史·${extractPreviewLabel(v.content)}`,

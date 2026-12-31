@@ -1003,10 +1003,17 @@ func SaveMemo(c *gin.Context) {
 	for _, old := range current.Items {
 		for _, item := range nextItems {
 			if old.ID == item.ID && old.Content != "" && (old.Content != item.Content || old.Mode != item.Mode) {
+				// 同内容的历史只留最新一条，旧的重复快照清掉，下拉不刷屏。
+				kept := nextHistory[:0]
+				for _, h := range nextHistory {
+					if h.Content != old.Content {
+						kept = append(kept, h)
+					}
+				}
 				nextHistory = append([]MemoHistoryItem{{
 					ID: fmt.Sprintf("hist-%d-%s", nextTS, old.ID), Content: old.Content,
 					Mode: old.Mode, UpdatedAt: current.ServerTS,
-				}}, nextHistory...)
+				}}, kept...)
 				break
 			}
 		}
